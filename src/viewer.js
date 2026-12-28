@@ -1,7 +1,9 @@
 import { battle, cardDetail, playerDetail } from './board.js'
 import { controls, history, help } from './shell.js'
 import { html, icon } from './html.js'
-import { compareTargets, drawAttack } from './compare.js'
+import { compareTargets } from './compare.js'
+import { attachArrows, drawArrows } from './arrows.js'
+import { layout, moveCards, stopMotion } from './motion.js'
 import { imageUrl, loadCatalog } from './catalog.js'
 import { clamp, stepUrl, turnJump, SIDES, opening } from './replay.js'
 import { describe, translator } from './actions.js'
@@ -32,6 +34,7 @@ export class Viewer {
     this.$ = selector => root.querySelector(selector)
     this.btn = id => this.$(`[data-do="${id}"]`)
     this.narrow = matchMedia(compact)
+    this.reduced = matchMedia('(prefers-reduced-motion: reduce)')
     root.innerHTML = controls(replay)
     root.className = 'viewer'
     root.classList.toggle('with-log', !this.narrow.matches)
@@ -89,7 +92,13 @@ export class Viewer {
     bind(this.narrow, 'change', () => this.toggleLog(!this.narrow.matches))
     bind(this.dialog, 'cancel', e => { e.preventDefault(); this.dismiss() })
     bind(document, 'keydown', e => this.key(e), true)
-    bind(document, 'visibilitychange', () => { if (document.hidden) this.pause() })
+    bind(this.reduced, 'change', () => stopMotion(this.table))
+    bind(document, 'visibilitychange', () => {
+      if (document.hidden) {
+        this.pause()
+        stopMotion(this.table)
+      }
+    })
     bind(this.table, 'pointerover', e => {
       if (e.pointerType !== 'mouse' || this.dialog.open || this.playing) return
       const button = e.target.closest('[data-show]')
@@ -106,10 +115,14 @@ export class Viewer {
       const button = e.target.closest('[data-show]')
       if (button && !button.contains(e.relatedTarget)) this.hidePeek()
     })
-    const observer = new ResizeObserver(() => this.drawComparison())
+    const observer = new ResizeObserver(() => {
+      stopMotion(this.table)
+      drawArrows(this.table, this.routes)
+    })
     observer.observe(this.table)
     this.signal.addEventListener('abort', () => {
       observer.disconnect()
+      stopMotion(this.table)
       this.preload.clear()
       clearTimeout(this.timer)
       clearTimeout(this.toastTimer)
@@ -179,31 +192,29 @@ export class Viewer {
     this.preload = upcoming
   }
 
-  drawComparison() {
-    if (this.comparing && this.action?.kind === 'attack' && !this.root.hidden) drawAttack(this.table)
-  }
-
   renderHistory() {
     this.log.innerHTML = history(this)
     this.currentEntry = null
     if (!this.replay.hasHistory) this.log.scrollTop = this.log.scrollHeight
   }
 
-  render() {
+  render(transition = false) {
     const { steps, last, turns, hasHistory } = this.replay
     const step = this.step = steps[this.index]
+    stopMotion(this.table)
+    const before = transition && !this.comparing && !this.reduced.matches && !this.root.hidden &&
+      step.prev && this.displayFrame === step.prev ? layout(this.table, step.prev, this.hidden) : null
     this.action = describe(step, this.translate)
     this.hidePeek()
     this.displayFrame = this.comparing ? step.prev : step.frame
-    this.targets = this.comparing ? compareTargets(step, this.action) : {}
+    this.targets = compareTargets(step, this.action, this.catalog)
     this.table.classList.toggle('opening', Boolean(opening(this.displayFrame)))
     this.table.classList.toggle('before', this.comparing)
-    const arrow = this.comparing && this.action.kind === 'attack' && this.targets.source &&
-      (this.targets.target || this.targets.leader != null)
-    this.table.classList.toggle('aim', Boolean(arrow))
     this.table.innerHTML = battle(this)
     this.table.dataset.frame = this.displayFrame.seq ?? this.index
-    this.drawComparison()
+    this.routes = attachArrows(this)
+    drawArrows(this.table, this.routes)
+    if (before) moveCards(this, before)
     this.warmNext()
     this.slider.value = this.index
     this.slider.setAttribute('aria-valuetext', `${turns[step.turn].label}，${this.action.text}`)
@@ -241,7 +252,7 @@ export class Viewer {
     if (!automatic) this.pause()
     this.comparing = false
     this.index = clamp(index, 0, this.replay.last)
-    this.render()
+    this.render(true)
   }
 
   playButton() {
@@ -387,13 +398,13 @@ export class Viewer {
       case 'back': this.seek(turnJump(this.replay, this.index, -1)); break
       case 'forward': this.seek(turnJump(this.replay, this.index, 1)); break
       case 'play': this.togglePlay(); break
-      case 'original': this.pause(); this.hidePeek(); this.onClose(); break
+      case 'original': this.pause(); this.hidePeek(); stopMotion(this.table); this.onClose(); break
       case 'log': this.toggleLog(); break
       case 'compare':
         if (!this.step.prev) break
         this.pause()
         this.comparing = !this.comparing
-        this.render()
+        this.render(true)
         break
       case 'flip': this.flipped = !this.flipped; this.render(); break
       case 'hands':

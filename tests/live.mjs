@@ -33,7 +33,7 @@ async function waitCards() {
 }
 async function verifyReplay(replay, translate) {
   const seen = new Set()
-  let attacks = 0, copies = 0
+  let attacks = 0, effects = 0, random = 0, copies = 0
   for (const step of replay.steps) {
     await seek(step.index)
     const expected = SIDES.map(side => {
@@ -69,7 +69,11 @@ async function verifyReplay(replay, translate) {
     if (step.index === 14) {
       assert.match(await table.locator('.seat-0 .in-hand.fresh').allTextContents().then(a => a.join('')), /武具鉴定/)
     }
+    const links = await table.locator('.arrows g').evaluateAll(paths => paths.map(g => g.classList[0]))
+    effects += links.filter(k => k === 'effect-path').length
+    random += links.filter(k => k === 'random-path').length
     if (describe(step, translate).kind === 'attack') {
+      assert.deepEqual(links, ['attack-path'], 'Missing result arrow at ' + step.index)
       await page.keyboard.press('b')
       assert.equal(await table.locator('.attack-path').count(), 1, 'Unresolved attack at ' + step.index)
       if (step.index === 93) {
@@ -79,6 +83,7 @@ async function verifyReplay(replay, translate) {
       attacks++
     }
   }
+  assert.deepEqual([attacks, effects, random], [29, 21, 5])
   // Wait for each distinct art variant at least once, including evolved followers.
   const urls = [...seen]
   const failed = await page.evaluate(async urls => {
@@ -95,13 +100,33 @@ async function verifyReplay(replay, translate) {
     return failed
   }, urls)
   assert.deepEqual(failed, [])
-  console.log('Verified all', replay.steps.length, 'frames,', copies, 'card instances,', attacks, 'attacks,', urls.length, 'unique art variants')
+  console.log('Verified all', replay.steps.length, 'frames,', copies, 'card instances,', attacks, 'attacks,', effects, 'selected and', random, 'random targets,', urls.length, 'unique art variants')
+}
+
+async function sampleMotion(index, ids) {
+  await seek(index - 1)
+  await waitCards()
+  const moves = await table.evaluate(t => {
+    t.closest('.viewer').querySelector('[data-do="next"]').click()
+    return t.getAnimations({ subtree: true }).map(a => {
+      a.pause()
+      a.currentTime = 205
+      return [a.id, Number(a.effect.target.dataset.id)]
+    })
+  })
+  for (const [kind, id] of ids) {
+    assert.ok(moves.some(([k, card]) => kind === k && (!id || card === id)),
+      'Missing animation ' + kind + ' at ' + index)
+  }
+  await waitCards()
+  await screenshot('motion-' + index)
 }
 
 async function snap(label, index, width, height) {
   await page.setViewportSize({ width, height })
   await seek(index)
   await waitCards()
+  await table.evaluate(t => Promise.allSettled(t.getAnimations({ subtree: true }).map(a => a.finished)))
   await checkBoxes(root)
   await screenshot(label)
   console.log(label, index, width + 'x' + height, (await table.locator('.ribbon').innerText()).split('\n').join(' '))
@@ -133,6 +158,8 @@ try {
   await snap('board', 41, 1500, 945)
   assert.equal(await table.locator('.on-field').count(), 8)
   assert.equal(await table.locator('.amulet').count(), 2)
+  await sampleMotion(14, [['draw', 11121310], ['generate', 90021310], ['cast']])
+  await sampleMotion(41, [['play', 11144120], ['summon', 11144122]])
   await snap('phone', 41, 390, 844)
   await snap('super', 51, 1366, 768)
   assert.equal(await table.locator('.super .atk').textContent(), '6')
@@ -145,6 +172,20 @@ try {
   await screenshot('compare')
   await page.keyboard.press('b')
   assert.equal(await table.getAttribute('data-frame'), '52')
+  await snap('attack', 52, 1366, 768)
+  await visible('.departed.attack-target')
+  await snap('random', 7, 1366, 768)
+  await visible('.random-path.inferred')
+  assert.match(await table.locator('.random-target').textContent(), /冰雪雪人/)
+  await snap('target', 24, 1366, 768)
+  await visible('.piece.effect-target')
+  await snap('mixed', 18, 1366, 768)
+  await visible('.hand .departed.effect-target')
+  await visible('.field .departed.random-target')
+  await snap('spell', 55, 1366, 768)
+  await snap('both-left', 44, 1366, 768)
+  await snap('mobile-effect', 81, 390, 844)
+  await snap('mobile-attack', 93, 375, 667)
   await snap('full-field', 59, 1440, 850)
   await snap('last', 104, 1440, 850)
   assert.match(await table.locator('.result').textContent(), /先手获胜/)

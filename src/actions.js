@@ -29,9 +29,13 @@ function explanation(raw, translate) {
     .replaceAll('エクストラPP使用', '使用额外 PP')
     .replaceAll('対象：敵『', '目标为敌方「')
     .replaceAll('対象：自陣『', '目标为己方「')
+    .replaceAll('自陣『', '己方「').replaceAll('敵『', '敌方「').replaceAll('』を破壊', '」破坏')
+    .replaceAll('相手の場のフォロワーからランダム', '敌方战场上随机 ')
+    .replace(/(\d+)枚に(\d+)ダメージ/g, '$1 名随从受到 $2 点伤害')
     .replaceAll('対象：相手リーダー', '目标为敌方主战者')
     .replaceAll('対象：自分リーダー', '目标为己方主战者')
-    .replace(/『(.+?)』を捨てる/g, '弃置「$1」')
+    .replace(/『([^』]+)』を捨てる/g, '弃置「$1」')
+    .replace(/『([^』]+)』をデッキに戻す/g, '将「$1」放回牌组')
     .replaceAll('』', '」').replaceAll('『', '「')
     .replaceAll('手札のカードを選択', '选择手牌')
     .replaceAll('モード', '模式 ')
@@ -40,7 +44,33 @@ function explanation(raw, translate) {
     .replaceAll('、', '，')
 }
 
-const removeStats = text => text.replace(/\(\d+\/\d+\)$/, '')
+function namedCard(text) {
+  const m = text.match(/[（(](?:(\d+)\/(\d+)|カウント(?:ダウン)?\s*(\d+))[)）]$/)
+  if (!m) return { name: text }
+  return { name: text.slice(0, m.index), ...(m[3] != null
+    ? { countdown: Number(m[3]) }
+    : { attack: Number(m[1]), defense: Number(m[2]) }) }
+}
+
+// An action can name several targets, including multiple copies with the same
+// name. Keep the qualifiers on each individual reference, not on the whole log.
+function effectTargets(raw) {
+  const refs = []
+  for (const m of raw.matchAll(/(相手の手札|自分の手札|手札|敵|相手の場|自陣|味方|自分の場)(?:の)?『([^』]+)』/g)) {
+    refs.push({
+      zone: m[1].includes('手札') ? 'hand' : 'board',
+      enemy: /^(相手|敵)/.test(m[1]), ...namedCard(m[2]),
+    })
+  }
+  for (const m of raw.matchAll(/対象[：:](相手|自分|敵|味方)(?:の)?リーダー/g)) {
+    refs.push({ zone: 'leader', enemy: /^(相手|敵)/.test(m[1]) })
+  }
+  // The site's discard / return choices do not include the word "target".
+  for (const m of raw.matchAll(/(?:^|[、，])『([^』]+)』を(?:捨てる|デッキに戻す|融合する)/g)) {
+    refs.push({ zone: 'hand', enemy: false, ...namedCard(m[1]) })
+  }
+  return refs
+}
 
 // Parsing is for annotations only. The board and resources always come from the snapshot.
 export function describe(step, translate = String) {
@@ -66,20 +96,25 @@ export function describe(step, translate = String) {
       .find(n => line.startsWith(n + 'で') || line.startsWith(n + '('))
     const pos = line.indexOf('で', sourceName?.length || 0)
     if (pos > 0) {
-      const source = removeStats(line.slice(0, pos))
-      const target = removeStats(line.slice(pos + 1))
-      const leader = target === 'リーダー'
+      const origin = namedCard(line.slice(0, pos))
+      const source = origin.name
+      const victim = namedCard(line.slice(pos + 1))
+      const target = victim.name
+      const leader = /^(?:相手の?)?リーダー$/.test(target)
+      const refs = [{ ...victim, zone: leader ? 'leader' : 'board', enemy: true }]
       const dest = leader ? '主战者' : translate(target)
-      return { kind: 'attack', source, target, leader, detail, text: `${translate(source)} → ${dest}` }
+      return { kind: 'attack', source, target, leader, origin, refs, detail, text: `${translate(source)} → ${dest}` }
     }
   }
   for (const [suffix, label, kind] of verbs) {
     if (!title.endsWith(suffix)) continue
-    const source = removeStats(title.slice(0, -suffix.length))
-    const enemy = parts?.[2]?.match(/対象：敵『(.+?)』/)?.[1]
-    const target = enemy && removeStats(enemy)
-    const leader = parts?.[2]?.includes('対象：相手リーダー')
-    return { kind, source, target, leader, detail, text: `${label} ${translate(source)}` }
+    const origin = namedCard(title.slice(0, -suffix.length))
+    const source = origin.name
+    const raw = parts?.[2] || ''
+    const refs = effectTargets(raw)
+    const target = refs.find(ref => ref.zone === 'board')?.name
+    const leader = refs.some(ref => ref.zone === 'leader')
+    return { kind, source, target, leader, origin, refs, raw, detail, text: `${label} ${translate(source)}` }
   }
   return { kind: 'other', text: translate(title) || '场面更新', detail }
 }

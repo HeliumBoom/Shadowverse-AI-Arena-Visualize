@@ -52,7 +52,7 @@ export function diffZone(before, after) {
   const pairs = []
   before.forEach((a, i) => after.forEach((b, j) => {
     if (a.cardId !== b.cardId) return
-    const different = ['isEvolved', 'isSuperEvolved', 'cost', 'attack', 'defense',
+    const different = ['type', 'isEvolved', 'isSuperEvolved', 'cost', 'attack', 'defense',
       'keywords', 'attacksThisTurn', 'actedThisTurn', 'boosts', 'countdown']
       .reduce((n, k) => n + Number(a[k] !== b[k]), 0)
     pairs.push({ i, j, score: different * 20 + Math.abs(i - j) })

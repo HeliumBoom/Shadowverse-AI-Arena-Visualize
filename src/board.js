@@ -37,7 +37,7 @@ function piece(view, card, seat, zone, index) {
   const diff = step.changes[seat][zone]
   const before = view.comparing
   const wasSource = before && view.targets.source === card
-  const wasTarget = before && view.targets.target === card
+  const wasTarget = before && view.targets.links.some(link => link.to.before === card)
   const willLeave = before && diff.left.includes(card)
   const prev = before ? card : diff.previous.get(index)
   const stats = !hand && card.attack != null && card.defense != null
@@ -141,7 +141,7 @@ function playerPlate(view, seat) {
     </span>
     <span class="counts">
       ${[['hand', '手牌', p.handCount], ['deck', '牌组', p.deckCount], ['grave', '墓场', p.graveyardCount]].map(
-        ([symbol, title, value]) => html`<span title="${title}">${icon(symbol, 15)}<small>${title}</small>${value}</span>`)}
+        ([symbol, title, value]) => html`<span data-pile="${symbol}" title="${title}">${icon(symbol, 15)}<small>${title}</small>${value}</span>`)}
     </span>
     <span class="effects">
       ${p.showRally && html`<span>协作 ${p.rally}</span>`}
@@ -177,7 +177,7 @@ export function battle(view) {
       ${end && html`<strong class="result">${icon('crown', 18)}${outcome(replay.game)}</strong>`}
       ${!end && step.seat != null && html`<span class="actor">${SEATS[step.seat]}</span>`}
       ${source ? html`<button type="button" class="source-art" data-show="meta:${id}" aria-label="查看${source.name}">${art({}, source)}</button>`
-        : icon(action.kind === 'play' ? 'card' : action.kind)}
+        : html`<span class="cast-icon">${icon(action.kind === 'play' ? 'card' : action.kind)}</span>`}
       <span class="ribbon-text">${action.text}</span>
       ${!view.comparing && step.changes.map((c, i) => c.life ? html`<span class="life-change ${c.life < 0 ? 'hit' : 'heal'}">${SEATS[i]} ${icon('hp', 12)} ${signed(c.life)}</span>` : '')}
       <span class="line"></span>

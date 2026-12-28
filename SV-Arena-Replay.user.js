@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         SV AiRENA · 可视化对局回放
 // @namespace    https://sv-ai-arena.dev/userscripts/svwb-replay
-// @version      1.0.0
-// @description  用官方简中卡图呈现双方场面、手牌和行动记录，支持逐步回放、跳转回合与切回原版。
+// @version      1.1.0
+// @description  用官方简中卡图呈现双方场面、手牌和行动记录，支持移牌过渡、攻击与效果箭头、逐步回放和切回原版。
 // @match        https://sv-ai-arena.dev/*
 // @run-at       document-end
 // @noframes
@@ -703,6 +703,9 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
   .side { gap: 6px; }
   .player { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 6px 8px; max-height: none; border-radius: 7px; }
   .identity, .evolution, .counts { grid-column: span 2; }
+  .player .pp { grid-area: 2 / 1; }
+  .player .vitals { grid-area: 2 / 2; }
+  .player .life { justify-content: flex-end; }
   .identity { gap: 4px; flex-wrap: nowrap; overflow: hidden; }
   .agent { font-size: 11px; display: block; white-space: nowrap; width: auto; }
   .seat-mark { flex-shrink: 0; font-size: 11px; line-height: 14px; }
@@ -760,7 +763,6 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
   border-radius: 4px; color: #fff; background: #9c2b43;
   font-size: clamp(10px,1.3cqw,13px); font-weight: 600;
 }
-.attack-path { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 @media (min-width: 900px) and (min-height: 650px) {
   .on-field .card-name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; text-wrap: balance; }
   .piece-info { bottom: 15%; }
@@ -776,19 +778,93 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
 @media (max-width: 380px) {
   .preferences .tool { display: none; }
 }
+/* Links stay on the selected step, even after the movement has finished. */
+.cast-icon { display: inline-grid; place-items: center; color: var(--seat); flex: none; }
 .aim .ribbon {
-  justify-content: flex-start;
-  background: none;
-  z-index: auto;
+  justify-self: start; justify-content: flex-start; gap: 8px;
+  background: none; padding: 0 min(var(--pad), 12px); z-index: auto;
 }
-.aim .ribbon > :not(.before-tag, .actor) { display: none; }
-.aim .ribbon .actor::after { content: '攻击'; }
-.aim .ribbon .before-tag { margin-left: max(0px, calc((var(--panel-w) - 130px) / 2)); }
-@media (max-width: 760px) {
-  .aim .ribbon .actor { display: none; }
-}\r
+.aim .ribbon.on-right { justify-self: end; }
+.aim .ribbon:is(.cast-left,.cast-right,.stacked) { width: 100%; }
+.aim .ribbon.cast-left { justify-content: flex-end; }
+.aim .ribbon.stacked { justify-content: center; transform: translateY(-10px); }
+.aim .ribbon.stacked .source-art { display: none; }
+.aim .ribbon .line, .aim .brief .life-change, .aim .brief .actor,
+.aim .tiny:not(.stacked) .ribbon-text, .aim .tiny:not(.cast-left,.cast-right) :is(.source-art,.cast-icon) { display: none; }
+.aim .tiny .result .icon { display: none; }
+.aim .ribbon-text { min-width: 0; max-width: none; }
+.aim .tiny { gap: 5px; padding: 0 5px; }
+.cast-left :is(.source-art,.cast-icon) { order: 1; }
+.cast-right :is(.source-art,.cast-icon) { order: -1; }
+.link-labels { display: flex; align-items: center; gap: 5px; flex: none; white-space: nowrap; }
+.link-label {
+  display: inline-flex; align-items: center; gap: 4px; font-size: clamp(11px, .94vw, 15px); font-weight: 600;
+}
+.link-label::before { content: ''; width: 12px; border-top: 2px solid currentColor; }
+.link-label.random-label::before { border-top-style: dashed; }
+.tiny .link-label::before { display: none; }
+.attack-path, .attack-label { color: #ffcf74; }
+.effect-path, .effect-label { color: #66e7fc; }
+.random-path, .random-label { color: #dab0ff; }
+.arrows { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 5; pointer-events: none; }
+.arrows .outline, .arrows .beam { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.arrows .outline { stroke: #07101ae0; stroke-width: 7; }
+.arrows .beam { stroke: currentColor; stroke-width: 3.5; }
+.arrows .attack-path .beam { stroke-width: 4; }
+.arrows .inferred .beam { stroke-dasharray: 7 6; }
+.arrows circle, .arrows .tip {
+  fill: currentColor; stroke: #07101a; stroke-width: 2; stroke-linejoin: round; paint-order: stroke;
+}
+.arrows circle { stroke: #111824; stroke-width: 4; }
+.table .piece.focus-source, .table .source-art.focus-source {
+  border-color: var(--gold); box-shadow: 0 0 0 2px #ffd98570, 0 0 16px #ffd98542;
+}
+.attack-target { --target: #ff8791; }
+.effect-target { --target: #66e7fc; }
+.random-target { --target: #d9aaff; }
+.table :is(.piece,.player).focus-target {
+  border-color: var(--target); outline: 1px solid var(--target); outline-offset: 1px;
+}
+.departed {
+  color: var(--target, var(--gold)); display: flex; flex-direction: column;
+  justify-content: center; align-items: center; gap: 6%; text-align: center;
+  border: 1.5px dashed currentColor; border-radius: inherit; box-shadow: inset 0 0 16px #0f182b;
+  background: repeating-linear-gradient(135deg,#14202c 0 6px,#182633 6px 7px);
+}
+.slot > .departed { position: absolute; inset: -1px; }
+.hand > .departed {
+  flex: none; width: min(calc((100cqw - 4px) / var(--count) - clamp(4px,.55vw,12px)), 66cqh, 121px);
+  aspect-ratio: .79; border-radius: 6px;
+}
+.departed b { font-size: clamp(10px, 1.7cqw, 15px); }
+.departed span {
+  width: 92%; color: #cbd7e2; font-size: clamp(10px, 1.4cqw, 14px); line-height: 1.25;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-wrap: balance;
+}
+.departed small { font-size: clamp(10px, 1.4cqw, 14px); font-weight: 600; }
+.hand .departed small { display: none; }
+.hand .departed span { font-size: clamp(10px, 1.2cqw, 13px); }
+@media (max-height: 510px), (max-width: 580px) {
+  .aim .ribbon { gap: 4px; padding: 0 6px; }
+  .link-label::before { display: none; }
+  .arrows .outline { stroke-width: 5; }
+  .arrows .beam, .arrows .attack-path .beam { stroke-width: 2.5; }
+}
+@media (max-height: 480px) {
+  .hand .departed span, .field .departed small { display: none; }
+}
+@media (max-width: 430px) {
+  .hand .departed span { -webkit-line-clamp: 1; }
+  .hand .departed { line-height: 1.1; }
+}
 .official { display: inline-flex; gap: 6px; align-items: center; margin-top: 14px; font-size: 13px; }
-.peek .official { display: none; }\r
+.peek .official { display: none; }
+
+.motion-exit {
+  position: absolute; z-index: 3; pointer-events: none;
+  border-radius: 9px; border: 1px solid #ccdbe580;
+  background: #1e3345; box-shadow: 0 8px 20px #030b1466;
+}
 `;
 
   // src/html.js
@@ -927,6 +1003,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     before.forEach((a, i) => after.forEach((b, j) => {
       if (a.cardId !== b.cardId) return;
       const different = [
+        "type",
         "isEvolved",
         "isSuperEvolved",
         "cost",
@@ -1066,9 +1143,30 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     return (text) => regex ? String(text).replace(regex, (jp) => translations.get(jp)) : String(text);
   }
   function explanation(raw, translate) {
-    return translate(raw).replaceAll("エクストラPP使用", "使用额外 PP").replaceAll("対象：敵『", "目标为敌方「").replaceAll("対象：自陣『", "目标为己方「").replaceAll("対象：相手リーダー", "目标为敌方主战者").replaceAll("対象：自分リーダー", "目标为己方主战者").replace(/『(.+?)』を捨てる/g, "弃置「$1」").replaceAll("』", "」").replaceAll("『", "「").replaceAll("手札のカードを選択", "选择手牌").replaceAll("モード", "模式 ").replaceAll("相手の場のフォロワーすべてを", "敌方所有随从 ").replaceAll("自分のデッキから1枚を引く・自分のリーダーを3回復", "抽 1 张牌，己方主战者回复 3 点生命").replaceAll("、", "，");
+    return translate(raw).replaceAll("エクストラPP使用", "使用额外 PP").replaceAll("対象：敵『", "目标为敌方「").replaceAll("対象：自陣『", "目标为己方「").replaceAll("自陣『", "己方「").replaceAll("敵『", "敌方「").replaceAll("』を破壊", "」破坏").replaceAll("相手の場のフォロワーからランダム", "敌方战场上随机 ").replace(/(\d+)枚に(\d+)ダメージ/g, "$1 名随从受到 $2 点伤害").replaceAll("対象：相手リーダー", "目标为敌方主战者").replaceAll("対象：自分リーダー", "目标为己方主战者").replace(/『([^』]+)』を捨てる/g, "弃置「$1」").replace(/『([^』]+)』をデッキに戻す/g, "将「$1」放回牌组").replaceAll("』", "」").replaceAll("『", "「").replaceAll("手札のカードを選択", "选择手牌").replaceAll("モード", "模式 ").replaceAll("相手の場のフォロワーすべてを", "敌方所有随从 ").replaceAll("自分のデッキから1枚を引く・自分のリーダーを3回復", "抽 1 张牌，己方主战者回复 3 点生命").replaceAll("、", "，");
   }
-  var removeStats = (text) => text.replace(/\(\d+\/\d+\)$/, "");
+  function namedCard(text) {
+    const m = text.match(/[（(](?:(\d+)\/(\d+)|カウント(?:ダウン)?\s*(\d+))[)）]$/);
+    if (!m) return { name: text };
+    return { name: text.slice(0, m.index), ...m[3] != null ? { countdown: Number(m[3]) } : { attack: Number(m[1]), defense: Number(m[2]) } };
+  }
+  function effectTargets(raw) {
+    const refs = [];
+    for (const m of raw.matchAll(/(相手の手札|自分の手札|手札|敵|相手の場|自陣|味方|自分の場)(?:の)?『([^』]+)』/g)) {
+      refs.push({
+        zone: m[1].includes("手札") ? "hand" : "board",
+        enemy: /^(相手|敵)/.test(m[1]),
+        ...namedCard(m[2])
+      });
+    }
+    for (const m of raw.matchAll(/対象[：:](相手|自分|敵|味方)(?:の)?リーダー/g)) {
+      refs.push({ zone: "leader", enemy: /^(相手|敵)/.test(m[1]) });
+    }
+    for (const m of raw.matchAll(/(?:^|[、，])『([^』]+)』を(?:捨てる|デッキに戻す|融合する)/g)) {
+      refs.push({ zone: "hand", enemy: false, ...namedCard(m[1]) });
+    }
+    return refs;
+  }
   function describe(step, translate = String) {
     const { desc, type, logSeq, seat } = step;
     if (logSeq == null) return { kind: "start", text: "对局开始 · 抽取起始手牌" };
@@ -1089,20 +1187,25 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       const sourceName = attackers.map((c) => c.name).filter(Boolean).sort((a, b) => b.length - a.length).find((n) => line.startsWith(n + "で") || line.startsWith(n + "("));
       const pos = line.indexOf("で", sourceName?.length || 0);
       if (pos > 0) {
-        const source = removeStats(line.slice(0, pos));
-        const target = removeStats(line.slice(pos + 1));
-        const leader = target === "リーダー";
+        const origin = namedCard(line.slice(0, pos));
+        const source = origin.name;
+        const victim = namedCard(line.slice(pos + 1));
+        const target = victim.name;
+        const leader = /^(?:相手の?)?リーダー$/.test(target);
+        const refs = [{ ...victim, zone: leader ? "leader" : "board", enemy: true }];
         const dest = leader ? "主战者" : translate(target);
-        return { kind: "attack", source, target, leader, detail, text: `${translate(source)} → ${dest}` };
+        return { kind: "attack", source, target, leader, origin, refs, detail, text: `${translate(source)} → ${dest}` };
       }
     }
     for (const [suffix, label, kind] of verbs) {
       if (!title.endsWith(suffix)) continue;
-      const source = removeStats(title.slice(0, -suffix.length));
-      const enemy = parts?.[2]?.match(/対象：敵『(.+?)』/)?.[1];
-      const target = enemy && removeStats(enemy);
-      const leader = parts?.[2]?.includes("対象：相手リーダー");
-      return { kind, source, target, leader, detail, text: `${label} ${translate(source)}` };
+      const origin = namedCard(title.slice(0, -suffix.length));
+      const source = origin.name;
+      const raw = parts?.[2] || "";
+      const refs = effectTargets(raw);
+      const target = refs.find((ref) => ref.zone === "board")?.name;
+      const leader = refs.some((ref) => ref.zone === "leader");
+      return { kind, source, target, leader, origin, refs, raw, detail, text: `${label} ${translate(source)}` };
     }
     return { kind: "other", text: translate(title) || "场面更新", detail };
   }
@@ -1234,6 +1337,8 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
   ].map(([key, label]) => html`<li><kbd>${key}</kbd>${label}</li>`)}
   </ul>
   <p>点击卡牌查看完整卡图和能力，点击玩家状态查看纹章和已破坏的随从。时间轴刻度表示回合起点，记录中的 # 编号对应原站操作序号。</p>
+  <p>前进或按 B 返回结果时，卡牌会从原位置移到新位置。金色箭头表示攻击，青色表示指定目标，紫色表示随机目标。虚线表示根据能力和场面变化推断的目标。无法确定时不连线。</p>
+  <p>虚框标记已离场或离手的卡，不计入当前数量。按 B 可核对原位置。使用系统的“减少动态效果”设置可关闭过渡。</p>
   <p>场面数值来自 SV AiRENA。简中卡图和能力来自
     <a href="https://shadowverse-wb.com/chs/cards/" target="_blank" rel="noopener noreferrer">官方卡牌库</a>，与旧版本回放可能存在差异。</p>
   <button type="button" class="refresh-cards" data-do="retry-cards">重新加载卡牌资料</button>
@@ -1400,7 +1505,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     const diff = step.changes[seat][zone];
     const before = view.comparing;
     const wasSource = before && view.targets.source === card;
-    const wasTarget = before && view.targets.target === card;
+    const wasTarget = before && view.targets.links.some((link) => link.to.before === card);
     const willLeave = before && diff.left.includes(card);
     const prev = before ? card : diff.previous.get(index);
     const stats = !hand && card.attack != null && card.defense != null;
@@ -1506,7 +1611,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     </span>
     <span class="counts">
       ${[["hand", "手牌", p.handCount], ["deck", "牌组", p.deckCount], ["grave", "墓场", p.graveyardCount]].map(
-      ([symbol, title, value]) => html`<span title="${title}">${icon(symbol, 15)}<small>${title}</small>${value}</span>`
+      ([symbol, title, value]) => html`<span data-pile="${symbol}" title="${title}">${icon(symbol, 15)}<small>${title}</small>${value}</span>`
     )}
     </span>
     <span class="effects">
@@ -1540,7 +1645,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       ${view.comparing && html`<strong class="before-tag">操作前</strong>`}
       ${end && html`<strong class="result">${icon("crown", 18)}${outcome(replay.game)}</strong>`}
       ${!end && step.seat != null && html`<span class="actor">${SEATS[step.seat]}</span>`}
-      ${source ? html`<button type="button" class="source-art" data-show="meta:${id}" aria-label="查看${source.name}">${art({}, source)}</button>` : icon(action.kind === "play" ? "card" : action.kind)}
+      ${source ? html`<button type="button" class="source-art" data-show="meta:${id}" aria-label="查看${source.name}">${art({}, source)}</button>` : html`<span class="cast-icon">${icon(action.kind === "play" ? "card" : action.kind)}</span>`}
       <span class="ribbon-text">${action.text}</span>
       ${!view.comparing && step.changes.map((c, i) => c.life ? html`<span class="life-change ${c.life < 0 ? "hit" : "heal"}">${SEATS[i]} ${icon("hp", 12)} ${signed(c.life)}</span>` : "")}
       <span class="line"></span>
@@ -1615,68 +1720,584 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
   </article>`;
   }
 
-  // src/compare.js
-  function choose(step, seat, name, role, kind) {
-    const cards = step.prev[SIDES[seat]].board.filter((c) => c.name === name);
-    const unique = (xs) => xs.length === 1 ? xs[0] : null;
-    if (cards.length <= 1) return cards[0];
-    const zone = step.changes[seat].board;
-    const changed = [];
-    const next = step.frame[SIDES[seat]].board;
-    for (const [index, old] of zone.previous) {
-      if (!cards.includes(old)) continue;
-      const current = next[index];
-      if (role === "target" ? current.defense !== old.defense || current.keywords !== old.keywords : kind === "attack" ? current.attacksThisTurn > old.attacksThisTurn : kind === "act" ? current.actedThisTurn && !old.actedThisTurn : current.isEvolved !== old.isEvolved || current.isSuperEvolved !== old.isSuperEvolved) {
-        changed.push(old);
+  // src/effects.js
+  function boardRule(line, from) {
+    const jp = line.match(/(相手|自分)の場の(フォロワー|アミュレット|カード)(?:から|の中から|の)?ランダム\s*(\d+)\s*枚/);
+    const cn = line.match(/(选择)?(对手|自己)的战场上的(随机)?(\d+)[个张]([^，。；]{0,22}?)(随从|护符|卡牌)/);
+    if (!jp && !(cn && (cn[1] || cn[3]))) return;
+    const enemy = jp ? jp[1] === "相手" : cn[2] === "对手";
+    const object = jp ? jp[2] : cn[6];
+    const kind = jp || cn[3] ? "random" : "effect";
+    const type = /随从|フォロワー/.test(object) ? "follower" : /护符|アミュレット/.test(object) ? "amulet" : void 0;
+    const damage = line.match(/(\d+|X)点伤害|(\d+|X)ダメージ/);
+    return {
+      from,
+      seat: enemy ? 1 - from.seat : from.seat,
+      zone: "board",
+      kind,
+      type,
+      count: Number(jp ? jp[3] : cn[4]),
+      ward: cn?.[5].includes("【守护】"),
+      damage: Boolean(damage),
+      remove: /破坏|破壊|消失|消滅|返回手牌/.test(line)
+    };
+  }
+  function handRule(line, from) {
+    const m = line.match(/选择自己的(?:手牌中的(\d+)张|(\d+)张手牌)|自己的手牌中[^。]*?随机(\d+)张/);
+    if (!m) return;
+    return {
+      from,
+      seat: from.seat,
+      zone: "hand",
+      kind: m[3] ? "random" : "effect",
+      count: Number(m[1] || m[2] || m[3]),
+      remove: /舍弃|消失|返回牌组/.test(line)
+    };
+  }
+  function activeLines(meta, action, origin, desc) {
+    const lines = (meta?.skill || "").split("\n");
+    const mode = action.raw?.match(/モード\s*(\d+)/)?.[1];
+    const evolved2 = action.kind === "evolve" || action.kind === "super" || action.kind === "play" && (origin.after?.isEvolved || origin.after?.isSuperEvolved);
+    const active = lines.filter((line) => {
+      const option = line.match(/^（(\d+)）/);
+      if (option) return option[1] === mode;
+      if (line.startsWith("【进化时】") || line.startsWith("本随从进化时")) return evolved2;
+      if (line.startsWith("【超进化时】")) return action.kind === "super";
+      if (/^(费用\d+)?【启动】/.test(line)) return action.kind === "act";
+      if (action.kind !== "play") return false;
+      if (line.startsWith("【爆能强化")) return desc.includes("エンハンス");
+      if (/^(【入场曲】|本(?:随从|护符)进入战场时)/.test(line)) return true;
+      return meta?.type === "spell" && !/^【(?:谢幕曲|魔力增幅时)】/.test(line);
+    });
+    if (active.some((line) => line.includes("发动与【入场曲】相同的能力"))) {
+      active.push(...lines.filter((line) => line.startsWith("【入场曲】")));
+    }
+    return active;
+  }
+  function effectRules(step, action, catalog, origin, cards) {
+    const rules = [];
+    const add = (line, from) => {
+      for (const sentence of line.split(/[。；]/)) {
+        const board = boardRule(sentence, from);
+        const hand = handRule(sentence, from);
+        if (board) rules.push(board);
+        if (hand) rules.push(hand);
+      }
+    };
+    const { seat } = step;
+    const arrivals = step.changes[seat].board.arrived;
+    const artifacts = step.frame[SIDES[seat]].artifactKindCardIds;
+    const newArtifact = arrivals.some((c) => artifacts?.includes(c.cardId));
+    const source = catalog.get(origin.before?.cardId ?? origin.after?.cardId);
+    if (action.raw) add(action.raw, origin);
+    for (const line of activeLines(source, action, origin, step.desc)) add(line, origin);
+    const entrants = arrivals.map((after) => after === origin.after ? origin : { seat, zone: "board", after });
+    for (const p of [...cards[seat].board, ...entrants]) {
+      const meta = catalog.get((p.before || p.after).cardId);
+      if (!meta?.skill) continue;
+      for (const line of meta.skill.split("\n")) {
+        if (action.kind === "act" && origin.before?.type === "amulet" && line.startsWith("自己【启动】护符时") || newArtifact && line.startsWith("自己的创造物·随从进入战场时") || !p.before && p !== origin && /^本(?:随从|护符)进入战场时/.test(line)) add(line, p);
       }
     }
-    const left = cards.filter((c) => zone.left.includes(c));
-    return unique(changed) || unique(left) || unique(cards.filter((c) => step.desc.includes(`${name}(${c.attack}/${c.defense})`)));
+    return rules;
   }
-  function compareTargets(step, action) {
-    const { prev, seat } = step;
-    if (!prev || seat == null || !action.source) return {};
+
+  // src/compare.js
+  var unique = (cards) => cards.length === 1 ? cards[0] : void 0;
+  var zoneCards = (frame, seat, zone) => zone === "hand" ? frame[SIDES[seat] + "Hand"] : frame[SIDES[seat]].board;
+  function matches(card, ref) {
+    return ["name", "attack", "defense", "countdown"].every((k) => ref[k] == null || ref[k] === card[k]);
+  }
+  function positions(step, seat, zone) {
+    const { previous } = step.changes[seat][zone];
+    const survivors = /* @__PURE__ */ new Map();
+    for (const [i, old] of previous) survivors.set(old, zoneCards(step.frame, seat, zone)[i]);
+    return zoneCards(step.prev, seat, zone).map((before) => ({ seat, zone, before, after: survivors.get(before) }));
+  }
+  function findSource(step, action, cards) {
     const fromHand = action.kind === "play";
-    const source = fromHand ? step.changes[seat].hand.left.find((c) => c.name === action.source) : choose(step, seat, action.source, "source", action.kind);
-    const target = action.target && !action.leader ? choose(step, 1 - seat, action.target, "target", action.kind) : null;
-    return { source, target, leader: action.leader ? 1 - seat : null };
+    const zone = fromHand ? "hand" : "board";
+    const candidates = cards[step.seat][zone].filter((p) => matches(p.before, action.origin || { name: action.source }));
+    const changed2 = candidates.filter(({ before: a, after: b }) => {
+      if (fromHand) return !b;
+      if (!b) return false;
+      if (action.kind === "attack") return b.attacksThisTurn > a.attacksThisTurn;
+      if (action.kind === "act") return b.actedThisTurn && !a.actedThisTurn;
+      return b.isEvolved !== a.isEvolved || b.isSuperEvolved !== a.isSuperEvolved;
+    });
+    const source = unique(candidates) || unique(changed2) || unique(candidates.filter((p) => !p.after));
+    if (!fromHand) return source;
+    const fresh = step.changes[step.seat].board.arrived.filter((c) => c.name === action.source);
+    const played = unique(fresh) || unique(fresh.filter((c) => c.playedThisTurn));
+    return { seat: step.seat, zone, before: source?.before, after: played, action: true };
   }
-  function drawAttack(table) {
-    table.querySelector(".attack-path")?.remove();
-    if (!table.classList.contains("before")) return;
-    const from = table.querySelector(".on-field.focus-source");
-    const to = table.querySelector(".on-field.focus-target, .player.focus-target .life");
-    if (!from || !to) return;
-    const bounds = table.getBoundingClientRect();
-    const rect = (el) => {
-      const b2 = el.getBoundingClientRect();
-      return { x: b2.x - bounds.x + b2.width / 2, y: b2.y - bounds.y + b2.height / 2, h: b2.height };
-    };
-    const a = rect(from), b = rect(to);
-    const direction = Math.sign(b.y - a.y);
-    const y1 = a.y + direction * a.h * 0.47;
-    const y2 = b.y - direction * b.h * 0.46;
-    const mid = (y1 + y2) / 2;
-    let path = `M ${a.x} ${y1} C ${a.x} ${mid}, ${b.x} ${mid}, ${b.x} ${y2}`;
-    let arrow = `translate(${b.x} ${y2}) scale(1 ${-direction})`;
-    if (to.classList.contains("life")) {
-      const plate = to.closest(".player").getBoundingClientRect();
-      const edge = plate.right - bounds.left + 5;
-      const x = to.getBoundingClientRect().right - bounds.left - 5;
-      const center = bounds.height / 2;
-      const sign = Math.sign(edge - a.x);
-      const r = Math.min(14, Math.abs(edge - a.x) / 3, Math.abs(y1 - center) / 2);
-      path = `M ${a.x} ${y1} Q ${a.x} ${center} ${a.x + sign * r} ${center}
-      H ${edge - sign * r} Q ${edge} ${center} ${edge} ${center + direction * r}
-      V ${b.y - direction * r} Q ${edge} ${b.y} ${edge - r} ${b.y} H ${x}`;
-      arrow = `translate(${x} ${b.y}) rotate(-90)`;
+  function changed({ before, after }) {
+    return !after || [
+      "attack",
+      "defense",
+      "maxDefense",
+      "keywords",
+      "countdown",
+      "stackCount",
+      "cost",
+      "atkMod",
+      "defMod",
+      "boosts",
+      "type",
+      "isEvolved",
+      "isSuperEvolved"
+    ].some((k) => after[k] !== before[k]);
+  }
+  function namedTargets(refs, seat, cards) {
+    const groups = /* @__PURE__ */ new Map();
+    for (const ref of refs) {
+      const key = JSON.stringify(ref);
+      if (!groups.has(key)) groups.set(key, { ref, count: 0 });
+      groups.get(key).count++;
     }
-    table.insertAdjacentHTML("beforeend", html`<svg class="attack-path" aria-hidden="true">
-    <path d="${path}" stroke="#101820" stroke-width="6" fill="none"/>
-    <path d="${path}" stroke="#ffd689" stroke-width="3" fill="none"/>
-    <circle cx="${a.x}" cy="${y1}" r="4" fill="#ffd689"/>
-    <path d="M -8 5 L 0 -8 L 8 5 Z" transform="${arrow}" fill="#ffd689" stroke="#101820"/>
+    const result = [];
+    const specificity = (group) => Number(group.ref.attack != null || group.ref.countdown != null);
+    for (const { ref, count } of [...groups.values()].sort((a, b) => specificity(b) - specificity(a))) {
+      const owner = ref.enemy ? 1 - seat : seat;
+      if (ref.zone === "leader") {
+        result.push({ seat: owner, zone: "leader" });
+        continue;
+      }
+      const all = cards[owner][ref.zone].filter((p) => matches(p.before, ref) && !result.includes(p));
+      const candidates = all.length === count ? all : all.filter(changed);
+      if (candidates.length === count) result.push(...candidates);
+    }
+    return result;
+  }
+  function affected(p, rule) {
+    const { before, after } = p;
+    if (rule.type && before.type !== rule.type) return false;
+    if (rule.ward && !before.keywords?.includes("守護")) return false;
+    if (rule.damage) {
+      if (!after) return true;
+      return after.defense < before.defense || before.keywords?.includes("バリア") && !after.keywords?.includes("バリア");
+    }
+    if (rule.remove) return !after || after.type !== before.type;
+    return changed(p);
+  }
+  function addEffects(step, action, catalog, origin, cards, links) {
+    const pending = /* @__PURE__ */ new Map();
+    for (const rule of effectRules(step, action, catalog, origin, cards)) {
+      const { from, seat, zone, kind, count } = rule;
+      if (kind === "effect" && action.refs.some((ref) => ref.zone === zone && (ref.enemy ? 1 - step.seat : step.seat) === seat)) continue;
+      const options = cards[seat][zone].filter((p) => p.before !== from.before && !(origin.action && p.before === origin.before) && affected(p, rule));
+      if (!options.length || options.length > count) continue;
+      for (const to of options) {
+        if (links.some((link) => link.to === to)) continue;
+        const other = pending.get(to);
+        if (other === null || other && other.from !== from) pending.set(to, null);
+        else pending.set(to, { from, to, kind, inferred: true });
+      }
+    }
+    for (const link of pending.values()) if (link) links.push(link);
+  }
+  function compareTargets(step, action, catalog = /* @__PURE__ */ new Map()) {
+    const { prev, seat } = step;
+    const links = [];
+    if (!prev || ![0, 1].includes(seat) || !action.source) return { links };
+    const cards = SIDES.map((_, i) => ({ board: positions(step, i, "board"), hand: positions(step, i, "hand") }));
+    const origin = findSource(step, action, cards);
+    const targets = namedTargets(action.refs || [], seat, cards);
+    if (origin) {
+      const kind = action.kind === "attack" ? "attack" : "effect";
+      for (const to of targets) links.push({ from: origin, to, kind });
+      if (kind !== "attack") addEffects(step, action, catalog, origin, cards, links);
+    }
+    return {
+      origin,
+      links,
+      source: origin?.before,
+      target: targets.find((t) => t.zone === "board")?.before,
+      leader: targets.find((t) => t.zone === "leader")?.seat
+    };
+  }
+
+  // src/arrows.js
+  function departed(view, p) {
+    const { seat, zone, before } = p;
+    const side = view.table.querySelector(`[data-seat="${seat}"]`);
+    const marker = document.createElement("span");
+    marker.className = "departed";
+    const name = view.translate(before.name);
+    const label = zone === "hand" ? "离手" : "离场";
+    const stats = before.attack != null && before.defense != null ? `${before.attack} / ${before.defense}` : "";
+    marker.title = [label, name, stats].filter(Boolean).join(" · ");
+    marker.innerHTML = html`<b>${label}</b><span>${name}</span>${stats && html`<small>${stats}</small>`}`;
+    if (zone === "board") {
+      const prev = view.step.prev[SIDES[seat]].board;
+      const slot = prev.indexOf(before) + Math.floor((5 - prev.length) / 2);
+      const slots = [...side.querySelector(".field").children];
+      const distance = (el) => Math.abs(slots.indexOf(el) - slot);
+      const free = slots.filter((el) => el.classList.contains("slot") && !el.querySelector(".departed"));
+      const vacant = free.sort((a, b) => distance(a) - distance(b))[0];
+      if (vacant) {
+        vacant.removeAttribute("aria-hidden");
+        vacant.replaceChildren(marker);
+        return marker;
+      }
+    }
+    const hand = side.querySelector(".hand");
+    hand.querySelector(".empty-hand")?.remove();
+    hand.append(marker);
+    hand.style.setProperty("--count", hand.childElementCount);
+    return marker;
+  }
+  function endpoint(view, p) {
+    const side = SIDES[p.seat];
+    const player = view.table.querySelector(`[data-player="${p.seat}"]`);
+    if (p.zone === "leader") return player.querySelector(".life");
+    const card = view.comparing ? p.before : p.after;
+    if (p.action && (!card || view.comparing && view.hidden)) {
+      return view.table.querySelector(".source-art, .cast-icon");
+    }
+    if (!card) return !view.comparing && p.before ? departed(view, p) : null;
+    const zone = p.action && !view.comparing ? "board" : p.zone;
+    const cards = zone === "board" ? view.displayFrame[side].board : view.displayFrame[side + "Hand"];
+    return view.table.querySelector(`[data-show="${p.seat}:${zone}:${cards.indexOf(card)}"]`);
+  }
+  var labels = { attack: "攻击", effect: "指定", random: "随机" };
+  function attachArrows(view) {
+    const { table, targets, hidden } = view;
+    const nodes = /* @__PURE__ */ new Map(), routes = [];
+    const resolve = (p) => {
+      if (!nodes.has(p)) nodes.set(p, endpoint(view, p));
+      return nodes.get(p);
+    };
+    for (const link of targets.links) {
+      if (hidden && link.to.zone === "hand") continue;
+      const from = resolve(link.from);
+      if (!from) continue;
+      const to = resolve(link.to);
+      if (!to || from === to) continue;
+      from.classList.add("focus-source");
+      const target = to.closest(".player") || to;
+      target.classList.add("focus-target", link.kind + "-target");
+      routes.push({ from, to, kind: link.kind, inferred: link.inferred });
+    }
+    table.classList.toggle("aim", routes.length > 0);
+    if (routes.length) {
+      const caption = table.querySelector(".ribbon");
+      const badges = [...new Set(routes.map((r) => r.kind))].map((kind) => {
+        const inferred = routes.some((r) => r.kind === kind && r.inferred);
+        const title = labels[kind] + (inferred ? "目标由卡牌能力与场面变化推断" : "目标来自回放记录");
+        return html`<span class="link-label ${kind}-label" title="${title}">${labels[kind]}${inferred ? "·推断" : ""}</span>`;
+      });
+      caption.querySelector(".ribbon-text").insertAdjacentHTML("beforebegin", html`<span class="link-labels">${badges}</span>`);
+    }
+    return routes;
+  }
+  function rect(el, bounds) {
+    const r = el.getBoundingClientRect();
+    const x = r.left - bounds.left, y = r.top - bounds.top;
+    return {
+      x: x + r.width / 2,
+      y: y + r.height / 2,
+      w: r.width,
+      h: r.height,
+      left: x,
+      right: x + r.width,
+      top: y,
+      bottom: y + r.height
+    };
+  }
+  function anchor(el, bounds) {
+    const r = rect(el, bounds);
+    const side = el.closest(".side");
+    if (!side) return { ...r, cast: true };
+    const dir = side.classList.contains("top") ? 1 : -1;
+    const plate = rect(side.querySelector(".player"), bounds);
+    const field = rect(side.querySelector(".field"), bounds);
+    const mobile = plate.right > field.x;
+    const hand = Boolean(el.closest(".hand"));
+    const leader = el.classList.contains("life");
+    let gutter = mobile ? Math.min(bounds.width - 5, plate.right + 5) : (plate.right + field.left) / 2;
+    if (hand) {
+      const free = [...side.querySelectorAll(".field .slot")].filter((el2) => !el2.querySelector(".departed"));
+      const lanes = [mobile ? 5 : gutter, bounds.width - 5, ...free.map((el2) => rect(el2, bounds).x)];
+      gutter = lanes.sort((a, b) => Math.abs(a - r.x) - Math.abs(b - r.x))[0];
+    }
+    return { ...r, hand, leader, dir, gutter, plate, field };
+  }
+  function lane(a) {
+    return a.hand || a.leader ? a.gutter : a.x;
+  }
+  function placeCaption(table, pairs, bounds) {
+    const ribbon = table.querySelector(".ribbon");
+    const occupied = [];
+    const cast = pairs.some((p) => p.a.cast);
+    for (const { a, b } of pairs) {
+      if (!a.cast && !b.leader && a.dir === b.dir && (a.hand || b.hand)) continue;
+      if (!a.cast) occupied.push(lane(a));
+      occupied.push(lane(b));
+    }
+    const left = Math.min(bounds.width, ...occupied);
+    const right = bounds.width - Math.max(0, ...occupied);
+    const start = left >= right;
+    let room = Math.max(left, right) - 13;
+    let inset = 0, middle = bounds.height / 2;
+    if (!cast && room < 165 && occupied.length > 1) {
+      occupied.sort((a, b) => a - b);
+      for (let i = 1; i < occupied.length; i++) {
+        const space = occupied[i] - occupied[i - 1] - 22;
+        if (space > room) {
+          room = space;
+          inset = occupied[i - 1] + 11;
+        }
+      }
+      if (inset) middle += 11;
+    }
+    ribbon.style.marginLeft = inset + "px";
+    ribbon.classList.toggle("stacked", Boolean(inset));
+    ribbon.classList.toggle("on-right", !inset && !start);
+    ribbon.classList.toggle("cast-left", cast && start);
+    ribbon.classList.toggle("cast-right", cast && !start);
+    ribbon.classList.toggle("brief", room < 330);
+    ribbon.classList.toggle("tiny", room < 185);
+    if (cast && room > 310) room -= Math.min(100, room - 310);
+    ribbon.style.maxWidth = Math.max(room, 80) + "px";
+    return middle;
+  }
+  function rounded(points) {
+    let d = `M${points[0]}`;
+    for (let i = 1; i < points.length - 1; i++) {
+      const [x, y] = points[i];
+      const turn = ([u, v]) => {
+        const t = Math.min(0.49, 18 / (Math.hypot(u - x, v - y) || 1));
+        return [x + (u - x) * t, y + (v - y) * t];
+      };
+      d += ` L${turn(points[i - 1])} Q${x},${y} ${turn(points[i + 1])}`;
+    }
+    return d + ` L${points.at(-1)}`;
+  }
+  function edge(a, dir = a.dir) {
+    return [a.x, a.y + dir * (a.h / 2 - Math.min(5, a.h * 0.1))];
+  }
+  function toCenter(a, middle, direction) {
+    if (a.cast) return [[a.x + direction * a.w * 0.48, middle]];
+    if (a.leader) return [[Math.min(a.plate.right, a.right + 3), a.y], [a.gutter, a.y], [a.gutter, middle]];
+    if (!a.hand) return [edge(a), [a.x, middle]];
+    const gap = a.dir > 0 ? a.field.top : a.field.bottom;
+    return [edge(a), [a.x, gap], [a.gutter, gap], [a.gutter, middle]];
+  }
+  function route2(a, b, middle) {
+    if (!a.cast && !b.leader && a.dir === b.dir && (a.hand || b.hand)) {
+      const gap = a.dir > 0 ? a.field.top : a.field.bottom;
+      const start2 = edge(a, a.hand ? a.dir : -a.dir);
+      const end2 = edge(b, b.hand ? b.dir : -b.dir);
+      return [start2, [a.x, gap], [b.x, gap], end2];
+    }
+    const start = toCenter(a, middle, Math.sign(lane(b) - a.x));
+    const end = toCenter(b, middle);
+    return [...start, ...end.reverse()];
+  }
+  function arrow({ a, b, kind, inferred }, bounds, middle) {
+    const points = route2(a, b, middle);
+    const [x, y] = points[0], [u, v] = points.at(-1);
+    const [s, t] = points.at(-2);
+    const angle = Math.atan2(v - t, u - s);
+    const size = clamp(Math.min(bounds.height / 570, bounds.width / 790), 0.7, 1.2);
+    const head = `translate(${u} ${v}) rotate(${angle * 180 / Math.PI}) scale(${size})`;
+    points[points.length - 1] = [u - 5 * size * Math.cos(angle), v - 5 * size * Math.sin(angle)];
+    const d = rounded(points);
+    return html`<g class="${kind}-path ${inferred ? "inferred" : ""}">
+    <path class="outline" d="${d}"/><path class="beam" d="${d}"/>
+    <circle cx="${x}" cy="${y}" r="${5 * size}"/>
+    <path class="tip" d="M2 0 L-16 -9 L-12 0 L-16 9 Z" transform="${head}"/>
+  </g>`;
+  }
+  function drawArrows(table, routes) {
+    table.querySelector(".arrows")?.remove();
+    if (!routes?.length) return;
+    const bounds = table.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+    const pairs = routes.map(({ from, to, kind, inferred }) => ({ a: anchor(from, bounds), b: anchor(to, bounds), from, kind, inferred }));
+    const middle = placeCaption(table, pairs, bounds);
+    for (const pair of pairs) if (pair.a.cast) pair.a = anchor(pair.from, bounds);
+    table.insertAdjacentHTML("beforeend", html`<svg class="arrows" aria-hidden="true">
+    ${pairs.map((p) => arrow(p, bounds, middle))}
   </svg>`);
+  }
+
+  // src/motion.js
+  function measure(el) {
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { el, x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
+  }
+  function layout(table, frame, hidden) {
+    const cards = /* @__PURE__ */ new Map();
+    const players = SIDES.map((side, seat) => {
+      const row = table.querySelector(`[data-seat="${seat}"]`);
+      const hand = row.querySelector(".hand");
+      for (const el of row.querySelectorAll(".piece")) {
+        const [, zone, i] = el.dataset.show.split(":");
+        const card = zone === "board" ? frame[side].board[i] : frame[side + "Hand"][i];
+        cards.set(card, measure(el));
+      }
+      return {
+        hand: measure(hand),
+        backs: hidden ? [...hand.querySelectorAll(".back")].map(measure) : [],
+        deck: measure(row.querySelector('[data-pile="deck"]'))
+      };
+    });
+    return { cards, players, cast: measure(table.querySelector(".source-art, .cast-icon")) };
+  }
+  function stopMotion(table) {
+    for (const a of table.getAnimations({ subtree: true })) a.cancel();
+    for (const el of table.querySelectorAll(".motion-exit")) el.remove();
+  }
+  function offset(from, to, scale) {
+    const sx = scale ?? from.w / to.w;
+    const sy = scale ?? from.h / to.h;
+    return `translate(${from.x - to.x}px, ${from.y - to.y}px) scale(${sx}, ${sy})`;
+  }
+  function exitCard(table, old, backTo) {
+    const el = document.createElement("span");
+    el.className = "motion-exit";
+    el.setAttribute("aria-hidden", "true");
+    const bounds = table.getBoundingClientRect();
+    Object.assign(el.style, {
+      top: old.y - old.h / 2 - bounds.top + "px",
+      left: old.x - old.w / 2 - bounds.left + "px",
+      width: old.w + "px",
+      height: old.h + "px"
+    });
+    const art2 = old.el.querySelector(".art");
+    if (art2) el.append(art2);
+    table.append(el);
+    return { el, end: backTo ? offset(backTo, old, 0.25) : "scale(.66)" };
+  }
+  function drawnCards(arrivals, count, catalog) {
+    if (count <= 0) return /* @__PURE__ */ new Set();
+    if (count >= arrivals.length) return new Set(arrivals);
+    if (arrivals.some((c) => !catalog.has(c.cardId))) return null;
+    const candidates = arrivals.filter((c) => !catalog.get(c.cardId).token);
+    return candidates.length === count ? new Set(candidates) : null;
+  }
+  function moveCards(view, before) {
+    const { step, table, action, hidden, targets: { origin } } = view;
+    const after = layout(table, step.frame, hidden);
+    const speed = clamp(view.speed, 0.65, 3);
+    const run = (el, id, frames, duration, delay = 0) => el.animate(frames, {
+      id,
+      duration: duration / speed,
+      delay: delay / speed,
+      easing: "cubic-bezier(.22,.73,.29,1)",
+      fill: "backwards"
+    });
+    const used = /* @__PURE__ */ new Set();
+    let settle = 0;
+    const move = (to, from, kind, delay = 0) => {
+      if (!to?.w || !from?.w) return;
+      const shift = kind === "shift";
+      if (shift && Math.abs(to.x - from.x) + Math.abs(to.y - from.y) + Math.abs(to.w - from.w) < 1) return;
+      const travel = shift || kind === "play" || kind === "return" || kind === "cast";
+      const scale = kind === "cast" ? Math.min(3, from.w / to.w) : travel ? null : 0.34;
+      const duration = shift ? 255 : 390;
+      const zIndex = shift ? 1 : 4;
+      const frames = [{ transform: offset(from, to, scale), opacity: travel ? 1 : 0, zIndex }];
+      if (kind === "draw" && Math.abs(from.x - to.x) > 1.7 * to.w) {
+        const lift = Math.min(58, to.h * 0.55) * (to.el.closest(".top") ? 1 : -1);
+        for (const t of [0.25, 0.5, 0.75]) {
+          const point = {
+            x: from.x + (to.x - from.x) * t,
+            y: from.y + (to.y - from.y) * t + 4 * lift * t * (1 - t)
+          };
+          frames.push({ transform: offset(point, to, 0.34 + 0.66 * t), opacity: Math.min(1, 2 * t), zIndex });
+        }
+      }
+      frames.push({ transform: "none", opacity: 1, zIndex });
+      run(to.el, kind, frames, duration, delay);
+      if (to.el.matches(".focus-source,.focus-target")) settle = Math.max(settle, delay + duration);
+    };
+    const placed = after.cards.get(origin?.after);
+    const caster = placed || (origin?.action ? after.cast : before.cards.get(origin?.before));
+    if (origin?.action && !placed) {
+      const from = hidden ? before.players[step.seat].hand : before.cards.get(origin.before);
+      move(after.cast, from, "cast");
+      used.add(origin.before);
+    }
+    for (const [seat, side] of SIDES.entries()) {
+      const { board, hand, deck } = step.changes[seat];
+      const oldPlayer = before.players[seat], player = after.players[seat];
+      const play = seat === step.seat && origin?.action;
+      const generating = seat === step.seat && caster;
+      const swap = action.kind === "swap";
+      const backToDeck = new Set(view.targets.links.filter(({ to }) => to.seat === seat && to.zone === "hand" && action.raw?.includes(`『${to.before.name}』をデッキに戻す`)).map((l) => l.to.before));
+      let spawn = 0;
+      step.frame[side].board.forEach((card, i) => {
+        const to = after.cards.get(card), old = board.previous.get(i);
+        const played = play && origin.after === card;
+        const fromHand = played ? origin.before : !hidden && hand.left.find((c) => c !== origin?.before && c.cardId === card.cardId && !used.has(c));
+        if (old && old.type === card.type) {
+          move(to, before.cards.get(old), "shift");
+        } else if (played || fromHand) {
+          if (fromHand) used.add(fromHand);
+          const source = hidden ? { ...oldPlayer.hand, w: to.w * 0.5, h: to.h * 0.5 } : before.cards.get(fromHand);
+          move(to, source || after.cast, "play");
+        } else {
+          const from = before.cards.get(old) || generating || to;
+          move(to, from, "summon", (play ? 145 : 45) + spawn++ * 55);
+        }
+      });
+      if (hidden) {
+        player.backs.forEach((to, i) => {
+          const from = oldPlayer.backs[i];
+          if (from) move(to, from, "shift");
+          else move(to, deck < 0 ? oldPlayer.deck : generating || to, deck < 0 ? "draw" : "generate");
+        });
+      } else {
+        const draws = drawnCards(hand.arrived, backToDeck.size - deck, view.catalog);
+        let entered = 0;
+        step.frame[side + "Hand"].forEach((card, i) => {
+          const to = after.cards.get(card), old = hand.previous.get(i);
+          const returned = !old && board.left.find((c) => c.cardId === card.cardId && !used.has(c));
+          if (old) move(to, before.cards.get(old), "shift");
+          else if (returned) {
+            used.add(returned);
+            move(to, before.cards.get(returned), "return");
+          } else {
+            const draw = swap || draws?.has(card);
+            const start = draw ? oldPlayer.deck : draws && generating || to;
+            move(
+              to,
+              start,
+              draw ? "draw" : "generate",
+              (swap || play ? 155 : 30) + entered++ * 50
+            );
+          }
+        });
+      }
+      for (const card of [...board.left, ...hand.left]) {
+        const old = before.cards.get(card);
+        if (!old || used.has(card)) continue;
+        const { el, end } = exitCard(table, old, swap || backToDeck.has(card) ? player.deck : null);
+        const anim = run(el, "leave", [{ transform: "none", opacity: 1 }, { transform: end, opacity: 0 }], 270);
+        anim.onfinish = anim.oncancel = () => el.remove();
+      }
+    }
+    for (const group of table.querySelectorAll(".arrows g")) {
+      const delay = Math.max(0, settle - 90);
+      const beam = group.querySelector(".beam");
+      if (!group.classList.contains("inferred")) {
+        const length = beam.getTotalLength();
+        for (const path of group.querySelectorAll(".beam,.outline")) {
+          run(path, "arrow", [
+            { strokeDasharray: length, strokeDashoffset: length },
+            { strokeDasharray: length, strokeDashoffset: 0 }
+          ], 280, delay);
+        }
+      } else {
+        run(beam, "arrow", [{ strokeDashoffset: 26 }, { strokeDashoffset: 0 }], 310, delay);
+      }
+      run(group, "reveal", [{ opacity: 0 }, { opacity: 1 }], 150, delay);
+      run(group.querySelector(".tip"), "tip", [{ opacity: 0 }, { opacity: 1 }], 120, delay + 130);
+    }
   }
 
   // src/viewer.js
@@ -1716,6 +2337,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       this.$ = (selector) => root.querySelector(selector);
       this.btn = (id) => this.$(`[data-do="${id}"]`);
       this.narrow = matchMedia(compact);
+      this.reduced = matchMedia("(prefers-reduced-motion: reduce)");
       root.innerHTML = controls(replay);
       root.className = "viewer";
       root.classList.toggle("with-log", !this.narrow.matches);
@@ -1784,8 +2406,12 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
         this.dismiss();
       });
       bind(document, "keydown", (e) => this.key(e), true);
+      bind(this.reduced, "change", () => stopMotion(this.table));
       bind(document, "visibilitychange", () => {
-        if (document.hidden) this.pause();
+        if (document.hidden) {
+          this.pause();
+          stopMotion(this.table);
+        }
       });
       bind(this.table, "pointerover", (e) => {
         if (e.pointerType !== "mouse" || this.dialog.open || this.playing) return;
@@ -1803,10 +2429,14 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
         const button = e.target.closest("[data-show]");
         if (button && !button.contains(e.relatedTarget)) this.hidePeek();
       });
-      const observer = new ResizeObserver(() => this.drawComparison());
+      const observer = new ResizeObserver(() => {
+        stopMotion(this.table);
+        drawArrows(this.table, this.routes);
+      });
       observer.observe(this.table);
       this.signal.addEventListener("abort", () => {
         observer.disconnect();
+        stopMotion(this.table);
         this.preload.clear();
         clearTimeout(this.timer);
         clearTimeout(this.toastTimer);
@@ -1872,28 +2502,27 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       }
       this.preload = upcoming;
     }
-    drawComparison() {
-      if (this.comparing && this.action?.kind === "attack" && !this.root.hidden) drawAttack(this.table);
-    }
     renderHistory() {
       this.log.innerHTML = history(this);
       this.currentEntry = null;
       if (!this.replay.hasHistory) this.log.scrollTop = this.log.scrollHeight;
     }
-    render() {
+    render(transition = false) {
       const { steps, last, turns, hasHistory } = this.replay;
       const step = this.step = steps[this.index];
+      stopMotion(this.table);
+      const before = transition && !this.comparing && !this.reduced.matches && !this.root.hidden && step.prev && this.displayFrame === step.prev ? layout(this.table, step.prev, this.hidden) : null;
       this.action = describe(step, this.translate);
       this.hidePeek();
       this.displayFrame = this.comparing ? step.prev : step.frame;
-      this.targets = this.comparing ? compareTargets(step, this.action) : {};
+      this.targets = compareTargets(step, this.action, this.catalog);
       this.table.classList.toggle("opening", Boolean(opening(this.displayFrame)));
       this.table.classList.toggle("before", this.comparing);
-      const arrow = this.comparing && this.action.kind === "attack" && this.targets.source && (this.targets.target || this.targets.leader != null);
-      this.table.classList.toggle("aim", Boolean(arrow));
       this.table.innerHTML = battle(this);
       this.table.dataset.frame = this.displayFrame.seq ?? this.index;
-      this.drawComparison();
+      this.routes = attachArrows(this);
+      drawArrows(this.table, this.routes);
+      if (before) moveCards(this, before);
       this.warmNext();
       this.slider.value = this.index;
       this.slider.setAttribute("aria-valuetext", `${turns[step.turn].label}，${this.action.text}`);
@@ -1928,7 +2557,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       if (!automatic) this.pause();
       this.comparing = false;
       this.index = clamp(index, 0, this.replay.last);
-      this.render();
+      this.render(true);
     }
     playButton() {
       const btn = this.btn("play");
@@ -2077,6 +2706,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
         case "original":
           this.pause();
           this.hidePeek();
+          stopMotion(this.table);
           this.onClose();
           break;
         case "log":
@@ -2086,7 +2716,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
           if (!this.step.prev) break;
           this.pause();
           this.comparing = !this.comparing;
-          this.render();
+          this.render(true);
           break;
         case "flip":
           this.flipped = !this.flipped;

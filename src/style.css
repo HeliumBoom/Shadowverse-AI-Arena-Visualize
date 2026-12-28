@@ -688,6 +688,9 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
   .side { gap: 6px; }
   .player { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 6px 8px; max-height: none; border-radius: 7px; }
   .identity, .evolution, .counts { grid-column: span 2; }
+  .player .pp { grid-area: 2 / 1; }
+  .player .vitals { grid-area: 2 / 2; }
+  .player .life { justify-content: flex-end; }
   .identity { gap: 4px; flex-wrap: nowrap; overflow: hidden; }
   .agent { font-size: 11px; display: block; white-space: nowrap; width: auto; }
   .seat-mark { flex-shrink: 0; font-size: 11px; line-height: 14px; }
@@ -745,7 +748,6 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
   border-radius: 4px; color: #fff; background: #9c2b43;
   font-size: clamp(10px,1.3cqw,13px); font-weight: 600;
 }
-.attack-path { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 @media (min-width: 900px) and (min-height: 650px) {
   .on-field .card-name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; text-wrap: balance; }
   .piece-info { bottom: 15%; }
@@ -761,16 +763,90 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
 @media (max-width: 380px) {
   .preferences .tool { display: none; }
 }
+/* Links stay on the selected step, even after the movement has finished. */
+.cast-icon { display: inline-grid; place-items: center; color: var(--seat); flex: none; }
 .aim .ribbon {
-  justify-content: flex-start;
-  background: none;
-  z-index: auto;
+  justify-self: start; justify-content: flex-start; gap: 8px;
+  background: none; padding: 0 min(var(--pad), 12px); z-index: auto;
 }
-.aim .ribbon > :not(.before-tag, .actor) { display: none; }
-.aim .ribbon .actor::after { content: '攻击'; }
-.aim .ribbon .before-tag { margin-left: max(0px, calc((var(--panel-w) - 130px) / 2)); }
-@media (max-width: 760px) {
-  .aim .ribbon .actor { display: none; }
+.aim .ribbon.on-right { justify-self: end; }
+.aim .ribbon:is(.cast-left,.cast-right,.stacked) { width: 100%; }
+.aim .ribbon.cast-left { justify-content: flex-end; }
+.aim .ribbon.stacked { justify-content: center; transform: translateY(-10px); }
+.aim .ribbon.stacked .source-art { display: none; }
+.aim .ribbon .line, .aim .brief .life-change, .aim .brief .actor,
+.aim .tiny:not(.stacked) .ribbon-text, .aim .tiny:not(.cast-left,.cast-right) :is(.source-art,.cast-icon) { display: none; }
+.aim .tiny .result .icon { display: none; }
+.aim .ribbon-text { min-width: 0; max-width: none; }
+.aim .tiny { gap: 5px; padding: 0 5px; }
+.cast-left :is(.source-art,.cast-icon) { order: 1; }
+.cast-right :is(.source-art,.cast-icon) { order: -1; }
+.link-labels { display: flex; align-items: center; gap: 5px; flex: none; white-space: nowrap; }
+.link-label {
+  display: inline-flex; align-items: center; gap: 4px; font-size: clamp(11px, .94vw, 15px); font-weight: 600;
+}
+.link-label::before { content: ''; width: 12px; border-top: 2px solid currentColor; }
+.link-label.random-label::before { border-top-style: dashed; }
+.tiny .link-label::before { display: none; }
+.attack-path, .attack-label { color: #ffcf74; }
+.effect-path, .effect-label { color: #66e7fc; }
+.random-path, .random-label { color: #dab0ff; }
+.arrows { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 5; pointer-events: none; }
+.arrows .outline, .arrows .beam { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.arrows .outline { stroke: #07101ae0; stroke-width: 7; }
+.arrows .beam { stroke: currentColor; stroke-width: 3.5; }
+.arrows .attack-path .beam { stroke-width: 4; }
+.arrows .inferred .beam { stroke-dasharray: 7 6; }
+.arrows circle, .arrows .tip {
+  fill: currentColor; stroke: #07101a; stroke-width: 2; stroke-linejoin: round; paint-order: stroke;
+}
+.arrows circle { stroke: #111824; stroke-width: 4; }
+.table .piece.focus-source, .table .source-art.focus-source {
+  border-color: var(--gold); box-shadow: 0 0 0 2px #ffd98570, 0 0 16px #ffd98542;
+}
+.attack-target { --target: #ff8791; }
+.effect-target { --target: #66e7fc; }
+.random-target { --target: #d9aaff; }
+.table :is(.piece,.player).focus-target {
+  border-color: var(--target); outline: 1px solid var(--target); outline-offset: 1px;
+}
+.departed {
+  color: var(--target, var(--gold)); display: flex; flex-direction: column;
+  justify-content: center; align-items: center; gap: 6%; text-align: center;
+  border: 1.5px dashed currentColor; border-radius: inherit; box-shadow: inset 0 0 16px #0f182b;
+  background: repeating-linear-gradient(135deg,#14202c 0 6px,#182633 6px 7px);
+}
+.slot > .departed { position: absolute; inset: -1px; }
+.hand > .departed {
+  flex: none; width: min(calc((100cqw - 4px) / var(--count) - clamp(4px,.55vw,12px)), 66cqh, 121px);
+  aspect-ratio: .79; border-radius: 6px;
+}
+.departed b { font-size: clamp(10px, 1.7cqw, 15px); }
+.departed span {
+  width: 92%; color: #cbd7e2; font-size: clamp(10px, 1.4cqw, 14px); line-height: 1.25;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-wrap: balance;
+}
+.departed small { font-size: clamp(10px, 1.4cqw, 14px); font-weight: 600; }
+.hand .departed small { display: none; }
+.hand .departed span { font-size: clamp(10px, 1.2cqw, 13px); }
+@media (max-height: 510px), (max-width: 580px) {
+  .aim .ribbon { gap: 4px; padding: 0 6px; }
+  .link-label::before { display: none; }
+  .arrows .outline { stroke-width: 5; }
+  .arrows .beam, .arrows .attack-path .beam { stroke-width: 2.5; }
+}
+@media (max-height: 480px) {
+  .hand .departed span, .field .departed small { display: none; }
+}
+@media (max-width: 430px) {
+  .hand .departed span { -webkit-line-clamp: 1; }
+  .hand .departed { line-height: 1.1; }
 }
 .official { display: inline-flex; gap: 6px; align-items: center; margin-top: 14px; font-size: 13px; }
 .peek .official { display: none; }
+
+.motion-exit {
+  position: absolute; z-index: 3; pointer-events: none;
+  border-radius: 9px; border: 1px solid #ccdbe580;
+  background: #1e3345; box-shadow: 0 8px 20px #030b1466;
+}

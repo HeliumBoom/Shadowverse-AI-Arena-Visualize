@@ -113,6 +113,8 @@ export const help = html`<article class="help">
         html`<li><kbd>${key}</kbd>${label}</li>`)}
   </ul>
   <p>点击卡牌查看完整卡图和能力，点击玩家状态查看纹章和已破坏的随从。时间轴刻度表示回合起点，记录中的 # 编号对应原站操作序号。</p>
+  <p>前进或按 B 返回结果时，卡牌会从原位置移到新位置。金色箭头表示攻击，青色表示指定目标，紫色表示随机目标。虚线表示根据能力和场面变化推断的目标。无法确定时不连线。</p>
+  <p>虚框标记已离场或离手的卡，不计入当前数量。按 B 可核对原位置。使用系统的“减少动态效果”设置可关闭过渡。</p>
   <p>场面数值来自 SV AiRENA。简中卡图和能力来自
     <a href="https://shadowverse-wb.com/chs/cards/" target="_blank" rel="noopener noreferrer">官方卡牌库</a>，与旧版本回放可能存在差异。</p>
   <button type="button" class="refresh-cards" data-do="retry-cards">重新加载卡牌资料</button>

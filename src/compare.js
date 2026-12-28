@@ -1,79 +1,125 @@
-import { html } from './html.js'
 import { SIDES } from './replay.js'
+import { effectRules } from './effects.js'
 
-// Resolve the two pieces on the *previous* board. A named target can refer
-// to multiple identical followers. Don't label one unless the log or the
-// state change disambiguates it.
-function choose(step, seat, name, role, kind) {
-  const cards = step.prev[SIDES[seat]].board.filter(c => c.name === name)
-  const unique = xs => xs.length === 1 ? xs[0] : null
-  if (cards.length <= 1) return cards[0]
-  const zone = step.changes[seat].board
-  const changed = []
-  const next = step.frame[SIDES[seat]].board
-  for (const [index, old] of zone.previous) {
-    if (!cards.includes(old)) continue
-    const current = next[index]
-    if (role === 'target' ? current.defense !== old.defense || current.keywords !== old.keywords
-      : kind === 'attack' ? current.attacksThisTurn > old.attacksThisTurn
-      : kind === 'act' ? current.actedThisTurn && !old.actedThisTurn
-      : current.isEvolved !== old.isEvolved || current.isSuperEvolved !== old.isSuperEvolved) {
-      changed.push(old)
+const unique = cards => cards.length === 1 ? cards[0] : undefined
+const zoneCards = (frame, seat, zone) => zone === 'hand'
+  ? frame[SIDES[seat] + 'Hand'] : frame[SIDES[seat]].board
+
+function matches(card, ref) {
+  return ['name', 'attack', 'defense', 'countdown'].every(k => ref[k] == null || ref[k] === card[k])
+}
+
+// A link stores both ends of a card's lifetime in this step. This keeps links
+// attached across reordering, and preserves the identity of a departed target.
+function positions(step, seat, zone) {
+  const { previous } = step.changes[seat][zone]
+  const survivors = new Map()
+  for (const [i, old] of previous) survivors.set(old, zoneCards(step.frame, seat, zone)[i])
+  return zoneCards(step.prev, seat, zone).map(before =>
+    ({ seat, zone, before, after: survivors.get(before) }))
+}
+
+function findSource(step, action, cards) {
+  const fromHand = action.kind === 'play'
+  const zone = fromHand ? 'hand' : 'board'
+  const candidates = cards[step.seat][zone].filter(p => matches(p.before, action.origin || { name: action.source }))
+  const changed = candidates.filter(({ before: a, after: b }) => {
+    if (fromHand) return !b
+    if (!b) return false
+    if (action.kind === 'attack') return b.attacksThisTurn > a.attacksThisTurn
+    if (action.kind === 'act') return b.actedThisTurn && !a.actedThisTurn
+    return b.isEvolved !== a.isEvolved || b.isSuperEvolved !== a.isSuperEvolved
+  })
+  const source = unique(candidates) || unique(changed) || unique(candidates.filter(p => !p.after))
+  if (!fromHand) return source
+  const fresh = step.changes[step.seat].board.arrived.filter(c => c.name === action.source)
+  const played = unique(fresh) || unique(fresh.filter(c => c.playedThisTurn))
+  // The hand is unavailable in some records. A publicly played spell can
+  // still originate from its action icon, never from a guessed hand slot.
+  return { seat: step.seat, zone, before: source?.before, after: played, action: true }
+}
+
+function changed({ before, after }) {
+  return !after || ['attack', 'defense', 'maxDefense', 'keywords', 'countdown', 'stackCount',
+    'cost', 'atkMod', 'defMod', 'boosts', 'type', 'isEvolved', 'isSuperEvolved']
+    .some(k => after[k] !== before[k])
+}
+
+function namedTargets(refs, seat, cards) {
+  const groups = new Map()
+  for (const ref of refs) {
+    const key = JSON.stringify(ref)
+    if (!groups.has(key)) groups.set(key, { ref, count: 0 })
+    groups.get(key).count++
+  }
+  const result = []
+  // Resolve qualified copies first, so an unqualified second reference
+  // cannot consume the only matching stat line or countdown.
+  const specificity = group => Number(group.ref.attack != null || group.ref.countdown != null)
+  for (const { ref, count } of [...groups.values()].sort((a, b) => specificity(b) - specificity(a))) {
+    const owner = ref.enemy ? 1 - seat : seat
+    if (ref.zone === 'leader') {
+      result.push({ seat: owner, zone: 'leader' })
+      continue
+    }
+    const all = cards[owner][ref.zone].filter(p => matches(p.before, ref) && !result.includes(p))
+    const candidates = all.length === count ? all : all.filter(changed)
+    if (candidates.length === count) result.push(...candidates)
+  }
+  return result
+}
+
+function affected(p, rule) {
+  const { before, after } = p
+  if (rule.type && before.type !== rule.type) return false
+  if (rule.ward && !before.keywords?.includes('守護')) return false
+  if (rule.damage) {
+    if (!after) return true
+    return after.defense < before.defense ||
+      (before.keywords?.includes('バリア') && !after.keywords?.includes('バリア'))
+  }
+  if (rule.remove) return !after || after.type !== before.type
+  return changed(p)
+}
+
+function addEffects(step, action, catalog, origin, cards, links) {
+  const pending = new Map()
+  for (const rule of effectRules(step, action, catalog, origin, cards)) {
+    const { from, seat, zone, kind, count } = rule
+    // An explicit reference takes precedence even if it was ambiguous.
+    if (kind === 'effect' && action.refs.some(ref =>
+      ref.zone === zone && (ref.enemy ? 1 - step.seat : step.seat) === seat)) continue
+    const options = cards[seat][zone].filter(p => p.before !== from.before &&
+      !(origin.action && p.before === origin.before) && affected(p, rule))
+    // Damage and departure alone are not evidence of a random choice. First
+    // require a relevant targeting clause. Never pick one arbitrary victim of
+    // a simultaneous board wipe or assign unrelated collateral damage.
+    if (!options.length || options.length > count) continue
+    for (const to of options) {
+      if (links.some(link => link.to === to)) continue
+      const other = pending.get(to)
+      if (other === null || other && other.from !== from) pending.set(to, null)
+      else pending.set(to, { from, to, kind, inferred: true })
     }
   }
-  const left = cards.filter(c => zone.left.includes(c))
-  return unique(changed) || unique(left) ||
-    unique(cards.filter(c => step.desc.includes(`${name}(${c.attack}/${c.defense})`)))
+  for (const link of pending.values()) if (link) links.push(link)
 }
 
-export function compareTargets(step, action) {
+export function compareTargets(step, action, catalog = new Map()) {
   const { prev, seat } = step
-  if (!prev || seat == null || !action.source) return {}
-  const fromHand = action.kind === 'play'
-  const source = fromHand
-    ? step.changes[seat].hand.left.find(c => c.name === action.source)
-    : choose(step, seat, action.source, 'source', action.kind)
-  const target = action.target && !action.leader
-    ? choose(step, 1 - seat, action.target, 'target', action.kind) : null
-  return { source, target, leader: action.leader ? 1 - seat : null }
-}
-
-export function drawAttack(table) {
-  table.querySelector('.attack-path')?.remove()
-  if (!table.classList.contains('before')) return
-  const from = table.querySelector('.on-field.focus-source')
-  const to = table.querySelector('.on-field.focus-target, .player.focus-target .life')
-  if (!from || !to) return
-  const bounds = table.getBoundingClientRect()
-  const rect = el => {
-    const b = el.getBoundingClientRect()
-    return { x: b.x - bounds.x + b.width / 2, y: b.y - bounds.y + b.height / 2, h: b.height }
+  const links = []
+  if (!prev || ![0, 1].includes(seat) || !action.source) return { links }
+  const cards = SIDES.map((_, i) => ({ board: positions(step, i, 'board'), hand: positions(step, i, 'hand') }))
+  const origin = findSource(step, action, cards)
+  const targets = namedTargets(action.refs || [], seat, cards)
+  if (origin) {
+    const kind = action.kind === 'attack' ? 'attack' : 'effect'
+    for (const to of targets) links.push({ from: origin, to, kind })
+    if (kind !== 'attack') addEffects(step, action, catalog, origin, cards, links)
   }
-  const a = rect(from), b = rect(to)
-  const direction = Math.sign(b.y - a.y)
-  const y1 = a.y + direction * a.h * .47
-  const y2 = b.y - direction * b.h * .46
-  const mid = (y1 + y2) / 2
-  let path = `M ${a.x} ${y1} C ${a.x} ${mid}, ${b.x} ${mid}, ${b.x} ${y2}`
-  let arrow = `translate(${b.x} ${y2}) scale(1 ${-direction})`
-  if (to.classList.contains('life')) {
-    // Route leader attacks down the gap beside the field. A diagonal line
-    // would obscure the attack and defense of unrelated followers.
-    const plate = to.closest('.player').getBoundingClientRect()
-    const edge = plate.right - bounds.left + 5
-    const x = to.getBoundingClientRect().right - bounds.left - 5
-    const center = bounds.height / 2
-    const sign = Math.sign(edge - a.x)
-    const r = Math.min(14, Math.abs(edge - a.x) / 3, Math.abs(y1 - center) / 2)
-    path = `M ${a.x} ${y1} Q ${a.x} ${center} ${a.x + sign * r} ${center}
-      H ${edge - sign * r} Q ${edge} ${center} ${edge} ${center + direction * r}
-      V ${b.y - direction * r} Q ${edge} ${b.y} ${edge - r} ${b.y} H ${x}`
-    arrow = `translate(${x} ${b.y}) rotate(-90)`
+  return {
+    origin, links, source: origin?.before,
+    target: targets.find(t => t.zone === 'board')?.before,
+    leader: targets.find(t => t.zone === 'leader')?.seat,
   }
-  table.insertAdjacentHTML('beforeend', html`<svg class="attack-path" aria-hidden="true">
-    <path d="${path}" stroke="#101820" stroke-width="6" fill="none"/>
-    <path d="${path}" stroke="#ffd689" stroke-width="3" fill="none"/>
-    <circle cx="${a.x}" cy="${y1}" r="4" fill="#ffd689"/>
-    <path d="M -8 5 L 0 -8 L 8 5 Z" transform="${arrow}" fill="#ffd689" stroke="#101820"/>
-  </svg>`)
 }

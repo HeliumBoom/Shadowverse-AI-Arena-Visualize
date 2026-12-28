@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { sample, pack, ids, boardCard, soldier } from './fixtures.js'
 import { launch, inject, attach, checkBoxes } from './browser-util.mjs'
+import { movementGame, checkMovement } from './movement.mjs'
 
 const browser = await launch()
 const origin = 'https://sv-ai-arena.dev'
@@ -137,7 +138,9 @@ try {
   await visible('.player.focus-target')
   await key('ArrowLeft')
   await frame(8)
-  assert.equal(await table.locator('.attack-path').count(), 0)
+  assert.equal(await table.locator('.attack-path').count(), 1)
+  assert.equal(await table.locator('.player.focus-target').count(), 0)
+  assert.match(await text('.departed.focus-target'), /防卫队/)
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: text => { window.copied = text } } })
   })
@@ -223,6 +226,12 @@ try {
   await visible('.launch')
   assert.deepEqual(errors, [])
   console.log('PASS unavailable game, retry, broken image, cached fallback, no uncaught errors')
+
+  failPacks = false
+  Object.assign(offline, movementGame())
+  await navigate(routes[0])
+  await checkMovement(page)
+  assert.deepEqual(errors, [])
 } catch (error) {
   await screenshot('offline-failure')
   console.error('browser errors:', errors)
