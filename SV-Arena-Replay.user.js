@@ -1,0 +1,2242 @@
+// ==UserScript==
+// @name         SV AiRENA · 可视化对局回放
+// @namespace    https://sv-ai-arena.dev/userscripts/svwb-replay
+// @version      1.0.0
+// @description  用官方简中卡图呈现双方场面、手牌和行动记录，支持逐步回放、跳转回合与切回原版。
+// @match        https://sv-ai-arena.dev/*
+// @run-at       document-end
+// @noframes
+// @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @connect      shadowverse-wb.com
+// ==/UserScript==
+(() => {
+  // src/style.css
+  var style_default = `:host {
+  all: initial;
+  --ink: #ebf2f4;
+  --dim: #9cabb8;
+  --muted: #718292;
+  --accent: #6de3cb;
+  --gold: #f0c77b;
+  --line: #ffffff16;
+  --base: #0e141e;
+  --panel: #111a26;
+  --seat: var(--accent);
+  --pad: clamp(12px, 1.55vw, 30px);
+  --drawer: clamp(290px, 23vw, 398px);
+  --panel-w: clamp(182px, 15.4vw, 266px);
+  position: fixed;
+  inset: 0;
+  display: block;
+  z-index: 2147483646;
+  color-scheme: dark;
+  pointer-events: none;
+  font: 14px/1.5 "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", sans-serif;
+  font-variant-numeric: tabular-nums;
+  -webkit-text-size-adjust: 100%;
+  color: var(--ink);
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+button, select, input {
+  font: inherit;
+  color: inherit;
+  font-variant-numeric: inherit;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+button { line-height: 1.4; }
+button, select { touch-action: manipulation; }
+button:disabled, select:disabled { cursor: default; }
+button:disabled:not(.entry, .status) { opacity: .3; }
+button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+svg.icon { display: inline-block; vertical-align: middle; flex-shrink: 0; pointer-events: none; }
+h1, h2, h3, p, ul, dl, dd { margin: 0; }
+a { color: var(--accent); }
+.viewer, .boot {
+  pointer-events: auto;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--base);
+  outline: none;
+}
+.launch, .tool, .brand, .status, .result, .life-change, .refresh-cards, .boot button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+}
+.launch {
+  position: absolute;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  right: 18px;
+  padding: 11px 17px;
+  background: #105b53;
+  border: 1px solid #65dcc1;
+  border-radius: 24px;
+  box-shadow: 0 5px 18px #071e2b40;
+  pointer-events: auto;
+  color: white;
+  font-weight: 600;
+}
+.boot { display: grid; place-items: center; background: radial-gradient(ellipse, #183033, var(--base) 68%); }
+.boot-panel { text-align: center; padding: 25px; }
+.boot-panel p { color: var(--dim); margin: 20px 0; }
+.boot-panel button, .refresh-cards { border-radius: 7px; border: 1px solid var(--line); padding: 8px 12px; }
+.boot-panel .retry { background: var(--accent); color: #09221c; margin-right: 8px; }
+.spinner {
+  display: inline-block; width: 13px; height: 13px; vertical-align: -2px;
+  border: 2px solid #67e3c640; border-top-color: var(--accent);
+  border-radius: 50%; animation: spin .95s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.viewer {
+  display: grid;
+  grid-template-rows: auto minmax(0,1fr) auto;
+  isolation: isolate;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+header, nav, .log-head, .modal-head, .preferences, .deck-controls, .position {
+  display: flex; align-items: center;
+}
+header {
+  background: #101822;
+  border-bottom: 1px solid var(--line);
+  gap: 16px;
+  height: clamp(52px, 6.9vh, 72px);
+  padding: 0 var(--pad);
+}
+.brand { letter-spacing: -.3px; font-size: 19px; white-space: nowrap; }
+.brand .icon { color: var(--accent); }
+h1 {
+  font-size: 14px; font-weight: 500; color: #c5cfd8; padding-left: 16px; border-left: 1px solid #35414b;
+}
+nav { margin-left: auto; gap: 4px; }
+.tool {
+  height: 35px; min-width: 35px; border-radius: 7px; font-size: 13px;
+  color: #c1ccd5; padding: 0 9px; white-space: nowrap;
+}
+.tool.original { padding: 0 13px; margin-left: 8px; border: 1px solid #344350; }
+.tool.important, nav .tool[aria-pressed=true] .icon { color: var(--accent); }
+.tool[aria-pressed=true][data-do=log] { background: #65e6c410; color: var(--accent); }
+.tool:not(:disabled):hover, .refresh-cards:hover, .exit:hover { background: #ffffff10; color: white; }
+.tool:not(:disabled):active { background: #ffffff19; }
+.status { color: #ffcf86; font-size: 12px; }
+.status:disabled { color: var(--dim); }
+.status:enabled:hover { text-decoration: underline; }
+
+main { display: flex; min-height: 0; position: relative; }
+.table {
+  --ribbon: clamp(44px, 5.8vh, 64px);
+  position: relative;
+  min-width: 0; min-height: 0;
+  flex: 1;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) var(--ribbon) minmax(0, 1fr);
+  isolation: isolate;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 58% -6%, #59353247, transparent 62%),
+    radial-gradient(ellipse at 58% 112%, #164d4f69, transparent 62%),
+    linear-gradient(120deg, #0e1621 10%, #18212b 52%, #0d141f);
+}
+.table::before, .table::after {
+  content: ''; pointer-events: none; z-index: -1;
+  position: absolute; top: 50%; left: calc(50% + var(--panel-w) / 2);
+  transform: translate(-50%,-50%) rotate(45deg);
+  border: 1px solid #afcfda0a;
+}
+.table::before {
+  width: min(78%, 81vh); aspect-ratio: 1; border-radius: 50%;
+  box-shadow: 0 0 0 6px #121d2408, 0 0 0 7px #afcfda09, 0 0 0 54px #0e1a221c, 0 0 0 55px #afcfda08;
+}
+.table::after { width: min(53%, 55vh); aspect-ratio: 1; }
+.seat-0 { --seat: #6ce0c9; --tint: 98,220,195; }
+.seat-1 { --seat: #f7af81; --tint: 245,159,106; }
+.seat-none { --seat: #ecd29e; --tint: 238,204,138; }
+.side {
+  min-height: 0; min-width: 0;
+  display: grid;
+  grid-template-columns: var(--panel-w) minmax(0,1fr);
+  gap: var(--pad);
+  align-items: center;
+  padding: 0 var(--pad);
+}
+.player {
+  color: var(--ink);
+  width: 100%;
+  max-height: calc(100% - 12px);
+  display: flex; flex-direction: column; text-align: left;
+  padding: clamp(12px, 1.1vw, 19px);
+  gap: clamp(8px, 1.3vh, 19px);
+  border: 1px solid #e2f6ff16;
+  background: linear-gradient(135deg, rgba(var(--tint), .05), transparent 60%), #0e1621b3;
+  border-radius: 14px;
+}
+.player:hover { border-color: rgba(var(--tint),.45); }
+.turn .player { border-color: rgba(var(--tint),.45); box-shadow: inset 3px 0 var(--seat), 0 6px 25px #0a111924; }
+.identity, .vitals, .pp, .evolution, .counts, .effects { width: 100%; }
+.identity { display: flex; align-items: center; gap: 6px 9px; flex-wrap: wrap; }
+.seat-mark { color: var(--seat); font-weight: 700; font-size: 12px; line-height: 20px; }
+.active { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--dim); }
+.active i { width: 5px; height: 5px; border-radius: 50%; background: var(--seat); box-shadow: 0 0 7px rgba(var(--tint),.5); }
+.agent {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  font-size: clamp(14px, 1.14vw, 19px); line-height: 1.35; font-weight: 600;
+  width: 100%; overflow: hidden; overflow-wrap: anywhere;
+}
+.life, .pp, .evolution, .evolution > span, .counts, .counts > span, .effects {
+  display: flex; align-items: center; gap: 6px;
+}
+.life { color: #ff7d88; line-height: 1; }
+.life b { font-size: clamp(24px, 3.5vh, 40px); color: white; letter-spacing: -.6px; }
+.life > span, .pp > span:not(.pips) { font-size: 13px; color: var(--dim); }
+.life strong { margin-left: auto; font-size: 16px; }
+.bar, .bar i { height: 4px; display: block; border-radius: 4px; }
+.bar { background: #ff89901c; margin-top: 7px; }
+.bar i { background: linear-gradient(90deg,#e05e70,#ff9696); }
+.pp { flex-wrap: wrap; line-height: 18px; }
+.pp b { font-size: 19px; font-weight: 600; color: #8ce6ae; }
+.pp .stat-label, .stat-label { font-weight: 600; font-size: 12px; color: #b2c1ce; }
+.extra { border-radius: 4px; color: #98f9b3; background: #84ee9e14; font-size: 11px; padding: 0 4px; }
+.pips { width: 100%; display: flex; gap: 3px; height: 7px; }
+.pips i { flex: 1; border: 1px solid #31404a; border-radius: 2px; background: #1b2733; }
+.pips i.spent { background: #28453b; border-color: #3a6550; }
+.pips i.filled { background: #7adea0; border-color: #7adea0; box-shadow: 0 0 6px #60e08f29; }
+.evolution { gap: 15px; }
+.evolution > span { font-weight: 600; gap: 5px; }
+.ep { color: #ffd077; }
+.sep { color: #c5a5ff; }
+.evolution i { width: 8px; height: 8px; border: 1px solid currentColor; border-radius: 50%; opacity: .35; }
+.sep i { transform: rotate(45deg); border-radius: 1px; }
+.evolution i.filled { opacity: 1; background: currentColor; }
+.counts {
+  justify-content: space-between; border-top: 1px solid var(--line);
+  padding-top: clamp(7px, 1.1vh, 12px); color: #dbe4ec;
+}
+.counts > span { gap: 4px; font-size: 14px; font-weight: 600; }
+.counts small { display: none; font-weight: 400; font-size: 11px; }
+.counts .icon, .counts small { color: var(--dim); }
+.effects { gap: 5px; font-size: 11px; color: #bcc9d4; white-space: nowrap; }
+.effects span { background: #adbacc10; border-radius: 4px; padding: 2px 5px; }
+.effects .icon { color: var(--muted); margin-left: auto; }
+
+/* Slot sizes follow the available area, including when the log is closed. */
+.zones { align-self: stretch; display: grid; grid-template-rows: 36fr 64fr; min-height: 0; min-width: 0; }
+.bottom .zones { grid-template-rows: 64fr 36fr; }
+.bottom .field { grid-row: 1; }
+.opening .zones { grid-template-rows: minmax(0, 1fr); }
+.zone {
+  container-type: size;
+  display: flex; align-items: center; justify-content: center;
+  gap: clamp(5px, .72vw, 17px);
+  min-height: 0; min-width: 0;
+}
+.hand { gap: clamp(4px, .55vw, 12px); }
+.piece, .slot, .back {
+  position: relative; flex-shrink: 0;
+  width: min(18cqw, 70cqh, 205px);
+  aspect-ratio: .79;
+  border-radius: clamp(6px, .85vw, 14px);
+}
+.slot {
+  display: grid; place-items: center;
+  background: linear-gradient(135deg, #ffffff02, #ffffff04);
+  border: 1px solid #bfdde51c; color: #bbcad526;
+}
+.slot::before {
+  content: ''; width: 18%; aspect-ratio: 1; position: absolute; transform: rotate(45deg);
+  border: 1px solid #c8e0e514;
+}
+.piece {
+  display: block; isolation: isolate;
+  border: 1.5px solid #9eb1bc8c;
+  background: #172634;
+  color: white;
+  box-shadow: 0 6px 13px #05090f55, 0 1px 3px #080b11a6;
+}
+.art, .placeholder, .art::after {
+  position: absolute; inset: 0; display: block; border-radius: inherit; overflow: hidden;
+}
+.art { pointer-events: none; }
+.placeholder {
+  display: grid; place-items: center; color: #70869880;
+  background: radial-gradient(ellipse at 50% 30%, #2a3a49, #111824);
+}
+.art img {
+  position: absolute;
+  height: 163%; width: auto; max-width: none;
+  top: 50%; left: 46%;
+  transform: translate(-50%, -50%);
+}
+.art::after {
+  content: ''; background: linear-gradient(0deg,#060d16 1%,#08101acd 19%,#0b142200 53%);
+  box-shadow: inset 0 0 14px #040d1233;
+}
+.piece.fresh, .piece.source { border-color: var(--seat); box-shadow: 0 0 0 2px rgba(var(--tint),.35), 0 0 22px rgba(var(--tint),.16); }
+.piece.evolved { border-color: var(--gold); }
+.piece.super { border-color: #d6b3ff; box-shadow: 0 0 0 2px #bd8bef70, 0 0 22px #c08ffc35; }
+.piece.hurt { border-color: #f57478; }
+.piece.amulet { border-color: #8bd2f7; }
+.piece:hover, .piece:focus-visible { z-index: 2; border-color: #fff2c7; box-shadow: 0 0 0 2px #ffe4a66e, 0 4px 20px #04091390; }
+.piece-info {
+  position: absolute; left: 4%; right: 4%; bottom: 13%;
+  color: white; display: flex; flex-direction: column; gap: 2px;
+  pointer-events: none; text-shadow: 0 1px 3px #02070c, 0 0 5px #02070c;
+}
+.card-name, .keywords, .agent, .ribbon-text { text-overflow: ellipsis; }
+.card-name {
+  font-weight: 600; font-size: clamp(11px, min(1.72cqw, 7.7cqh), 16px); line-height: 1.25;
+  overflow: hidden; white-space: nowrap;
+}
+.keywords {
+  font-size: clamp(10px, min(1.42cqw, 6.7cqh), 14px);
+  color: #fae1a1; line-height: 1.3; white-space: nowrap; overflow: hidden;
+}
+.atk, .def, .cost, .loss {
+  position: absolute; display: flex; align-items: center; justify-content: center; z-index: 1;
+  height: auto; aspect-ratio: 1; font-weight: 700; line-height: 1; border: 1.5px solid;
+  box-shadow: 0 2px 5px #02061188;
+  text-shadow: 0 1px 2px #020a14aa;
+}
+.atk, .def {
+  bottom: -5%; width: 25%; border-radius: 50%;
+  font-size: clamp(13px, min(2.7cqw,10.7cqh),26px);
+}
+.atk { left: -3%; background: #1f5b9a; border-color: #a6c9f1; }
+.def { right: -3%; background: #a9374b; border-color: #ffb8b9; border-radius: 34% 34% 55% 55%; }
+.wounded { background: #9b2435; color: #ffded6; }
+.rise { color: #acffc5; }
+.loss { background: #a13148; border-color: #ffaaaa; border-radius: 50%; left: 50%; top: 37%; width: 28%; transform: translate(-50%, -50%); font-size: clamp(12px,2.5cqw,22px); }
+.evo-tag, .amulet-tag, .used, .new-tag, .boost {
+  display: flex; align-items: center; position: absolute;
+  top: 4%; padding: 2px 5px; border-radius: 5px;
+  font-size: clamp(10px, min(1.4cqw, 6cqh), 13px);
+  font-weight: 700;
+}
+.evo-tag, .amulet-tag { left: 4%; background: #f2ce80; color: #34230f; }
+.super .evo-tag { color: #32154a; background: #dbbaff; }
+.amulet-tag { color: #103646; background: #a0e0ff; }
+.used { right: 4%; background: #101923cf; color: #d8e5ee; }
+.new-tag { right: 4%; color: #0b1b22; background: var(--seat); }
+.boost { top: auto; bottom: 25%; right: 3%; color: #c6b9ff; background: #1f1747bf; }
+.in-hand, .back {
+  width: min(calc((100cqw - 4px) / var(--count) - clamp(4px,.55vw,12px)), 66cqh, 121px);
+  border-radius: clamp(5px, .5vw, 9px);
+  aspect-ratio: .79;
+}
+.in-hand .piece-info { bottom: 5%; }
+.in-hand .card-name {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  white-space: normal; font-size: clamp(10px, min(1.38cqw, 10.5cqh), 14px); text-wrap: balance;
+}
+.cost {
+  top: -3%; left: -4%; border-radius: 50%; width: 32%; min-width: 17px;
+  background: #17583c; border-color: #87d69e;
+  font-size: clamp(11px, min(1.94cqw,14.2cqh),20px);
+}
+.reduced { background: #0a6e59; color: #96ffcc; }
+.in-hand .new-tag { font-size: 10px; padding: 1px 4px; }
+.back {
+  display: grid; place-items: center;
+  background: repeating-linear-gradient(45deg,#688ba508 0 1px,transparent 1px 6px), radial-gradient(#223747,#182536);
+  border: 1px solid #62778a; box-shadow: inset 0 0 0 3px #1b2a3b, inset 0 0 0 4px #849aa039;
+  color: #a1bac9aa;
+}
+.empty-hand { font-size: 12px; color: var(--muted); }
+.opening .in-hand, .opening .back {
+  width: min(22cqw, 58cqh, 205px);
+  aspect-ratio: .7;
+}
+.opening .in-hand { background: transparent; border-color: transparent; box-shadow: none; }
+.opening .in-hand .art { bottom: 12%; }
+.opening .in-hand .art img, .full-art img {
+  height: 100%; width: 100%; object-fit: contain; inset: 0; transform: none;
+}
+.opening .in-hand .art::after, .full-art .art::after { display: none; }
+.opening .in-hand .placeholder, .full-art .placeholder {
+  inset: 13% 13% 15% 15%; background: none;
+}
+.opening .in-hand .cost { top: 6%; left: 1%; width: 24%; font-size: clamp(14px, 2.55cqw, 28px); }
+
+.opening .in-hand .piece-info { left: 0; right: 0; bottom: 0; }
+.opening .card-name {
+  display: block; white-space: nowrap; font-size: clamp(11px, 1.7cqw, 16px);
+}
+.opening .in-hand:hover .card-name { color: var(--gold); }
+.opening .in-hand.fresh .new-tag { right: 0; top: 0; font-size: 12px; }
+.ribbon {
+  min-width: 0; display: flex; justify-content: center; align-items: center;
+  gap: clamp(6px, .8vw, 15px); padding: 0 var(--pad); font-weight: 600; font-size: clamp(14px, 1.1vw, 19px);
+  background: linear-gradient(90deg, #101a2400, #0b131d97 30% 70%, #101a2400);
+}
+.line { height: 1px; background: linear-gradient(90deg, transparent, #ffffff35); flex: 1; min-width: 4px; position: relative; }
+.line::before { content: ''; position: absolute; right: 1px; top: -2px; background: #c6d5dd7a; width: 5px; height: 5px; transform: rotate(45deg); }
+.line:last-child { transform: scaleX(-1); }
+.ribbon-text { white-space: nowrap; overflow: hidden; max-width: 65%; }
+.ribbon .actor, .result, .life-change { white-space: nowrap; }
+.ribbon .actor { color: var(--seat); font-size: .86em; }
+.ribbon > .icon { color: var(--seat); }
+.source-art { width: calc(var(--ribbon) - 13px); aspect-ratio: 1; position: relative; border-radius: 50%; border: 1px solid var(--seat); flex-shrink: 0; }
+.source-art .art::after { display: none; }
+.life-change { font-size: .86em; gap: 4px; }
+.heal { color: #75e0a3; }
+.hit { color: #ff888f; }
+.result { color: var(--gold); }
+
+aside {
+  display: none; flex: 0 0 var(--drawer); min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr); background: var(--panel);
+  border-left: 1px solid var(--line);
+}
+.with-log aside { display: grid; }
+.scrim { display: none; }
+.log-head, .modal-head { gap: 10px; height: 52px; padding: 0 12px 0 19px; border-bottom: 1px solid var(--line); }
+.log-head h2, .modal-head b { font-size: 15px; font-weight: 600; }
+.log-head > span { font-size: 12px; color: var(--dim); }
+.log-head .tool, .modal-head .tool { margin-left: auto; padding: 0; color: var(--dim); }
+.log, .modal-body { overflow: auto; scrollbar-color: #354352 transparent; scrollbar-width: thin; overscroll-behavior: contain; }
+.log { padding: 0 9px 19px; overflow-x: hidden; }
+.log::-webkit-scrollbar, .modal-body::-webkit-scrollbar { width: 5px; }
+.log::-webkit-scrollbar-thumb, .modal-body::-webkit-scrollbar-thumb { background: #354352; border-radius: 4px; }
+.turn-group {
+  display: flex; align-items: center; gap: 10px;
+  font-size: 12px; font-weight: 600; color: var(--dim);
+  margin: 15px 8px 8px;
+}
+.turn-group::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.entry {
+  display: flex; width: 100%; align-items: flex-start; gap: 9px;
+  padding: 10px 8px; text-align: left; border-radius: 7px;
+  color: #b6c2ce; font-size: 13px; line-height: 1.58;
+  position: relative; overflow-wrap: anywhere;
+}
+.seq {
+  flex: 0 0 30px; line-height: 22px; color: var(--muted);
+  font-size: 11px; text-align: center;
+}
+.event-mark {
+  width: 22px; height: 22px; flex: 0 0 auto; display: grid; place-items: center;
+  color: var(--seat); background: rgba(var(--tint), .08); border-radius: 50%;
+}
+.event-body { flex: 1; min-width: 0; }
+.event-title { font-weight: 500; }
+.event-title > b { font-size: 12px; font-weight: 500; color: var(--seat); margin-right: 6px; white-space: nowrap; }
+.event-extra { margin-top: 6px; font-size: 12px; color: #aab8c5; display: none; }
+.event-extra > span { display: block; }
+.event-extra > span + span { margin-top: 3px; }
+.entry:not(:disabled):hover { background: #d4e5fc0a; color: var(--ink); }
+.entry[aria-current=step] {
+  background: rgba(var(--tint), .11); box-shadow: inset 2px 0 var(--seat); color: var(--ink);
+}
+.entry[aria-current=step] .event-extra { display: block; }
+.entry[aria-current=step] .seq { color: var(--seat); }
+.entry[aria-current=step] .event-mark { background: var(--seat); color: #15232e; }
+.hp-delta { display: grid; font-weight: 600; font-size: 12px; padding-top: 1px; }
+
+footer { position: relative; padding: 0 var(--pad) 6px; background: #101822; border-top: 1px solid var(--line); }
+.track { position: relative; margin-top: 5px; height: 23px; display: flex; align-items: center; }
+.rail { pointer-events: none; background: #303e4c; border-radius: 4px; height: 5px; position: relative; flex: 1; margin: 0 7px; }
+.progress { height: 100%; background: var(--accent); border-radius: inherit; }
+.rail i { position: absolute; top: 0; height: 5px; width: 2px; background: var(--base); opacity: .86; }
+.track input {
+  appearance: none; position: absolute; inset: 0; height: 100%; width: 100%;
+  touch-action: none; background: transparent;
+}
+.track input::-webkit-slider-runnable-track { background: none; }
+.track input::-moz-range-track { background: none; }
+.track input::-webkit-slider-thumb {
+  appearance: none; width: 14px; height: 14px; background: var(--accent);
+  box-shadow: 0 0 0 2px #122329; border: 2px solid #cbfff5; border-radius: 50%;
+}
+.track input::-moz-range-thumb {
+  width: 12px; height: 12px; background: var(--accent);
+  border: 2px solid #cbfff5; border-radius: 50%;
+}
+.seek-tip, .toast {
+  position: absolute; bottom: 100%; z-index: 3; transform: translateX(-50%); pointer-events: none;
+  padding: 6px 10px; border-radius: 7px; white-space: nowrap;
+  font-size: 12px; font-weight: 500; color: white; background: #263645;
+  box-shadow: 0 3px 15px #0004;
+}
+.toast { bottom: 115px; left: 50%; background: #25483f; padding: 9px 16px; font-size: 14px; }
+.transport {
+  display: grid; align-items: center; grid-template-columns: 1fr auto 1fr;
+  min-height: clamp(50px, 6.4vh, 68px); gap: 14px;
+}
+.position { gap: 14px; color: var(--dim); font-size: 13px; }
+.jump, .speed { position: relative; display: inline-flex; align-items: center; }
+.jump .icon, .speed .icon { position: absolute; right: 9px; }
+select {
+  appearance: none; color: var(--ink); border: 1px solid #ffffff21;
+  height: 33px; padding: 0 28px 0 10px; border-radius: 7px; font-size: 13px; font-weight: 500;
+}
+select:hover { background: #ffffff0b; }
+option { background: #172230; color: #ecf4f7; }
+.step b { color: var(--ink); font-weight: 600; }
+.step { white-space: nowrap; }
+.deck-controls { justify-content: center; gap: 7px; }
+.deck-controls .tool { height: 38px; width: 38px; color: #dfe9ef; }
+.deck-controls .tool:first-child, .deck-controls .tool:last-child { color: var(--dim); }
+.deck-controls .primary {
+  margin: 0 6px;
+  height: 44px; width: 44px; border-radius: 50%;
+  background: var(--accent); color: #09241e;
+}
+.deck-controls .primary:hover:not(:disabled) { color: #09241e; background: #acffed; }
+.preferences { justify-content: flex-end; gap: 9px; }
+.snapshot-label { font-size: 12px; color: var(--dim); }
+.peek, dialog {
+  background: #131e2a; color: var(--ink); padding: 0; border: 1px solid #ffffff21; border-radius: 14px;
+  box-shadow: 0 15px 56px #02070dad;
+}
+.peek {
+  pointer-events: none; z-index: 5; position: absolute;
+  right: 14px; top: 50%; transform: translateY(-50%); width: min(335px, 32vw);
+  overflow: hidden;
+}
+.peek.left { right: auto; left: 14px; }
+dialog { width: min(700px, 94vw); max-width: none; max-height: 92vh; overflow: hidden; }
+dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
+.modal-body { max-height: calc(92vh - 56px); }
+.card-detail {
+  padding: 22px; display: grid; align-items: center; gap: 22px;
+  grid-template-columns: minmax(0, 43%) minmax(0, 1fr);
+}
+.full-art { width: 100%; position: relative; aspect-ratio: 530/687; }
+.full-art .placeholder { background: radial-gradient(ellipse,#26394c,#182635); }
+.peek .card-detail { display: flex; flex-direction: column; gap: 10px; padding: 17px; }
+.peek .full-art { width: min(90%, 38vh); }
+.peek .detail-text { width: 100%; }
+.peek .ability { max-height: 19vh; overflow: hidden; font-size: 13px; }
+.peek .jp, .peek .base { font-size: 11px; }
+.eyebrow { color: var(--dim); font-size: 12px; letter-spacing: .15px; }
+.profile .eyebrow { color: var(--seat); }
+.detail-text h2, .profile h2 { font-size: 20px; line-height: 1.4; margin: 5px 0; overflow-wrap: anywhere; }
+.jp, .base { color: var(--dim); font-size: 13px; }
+.base { margin-top: 10px; }
+.ability { line-height: 1.8; color: #d8e1e9; white-space: pre-line; margin-top: 10px; }
+.traits { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; font-size: 12px; color: var(--dim); }
+.traits span, .traits b { background: #ffffff0d; border-radius: 4px; padding: 3px 7px; color: #d3e1ec; }
+.traits b { color: var(--gold); }
+.profile, .help { padding: 24px; }
+.profile dl { display: grid; gap: 1px; grid-template-columns: repeat(4,1fr); margin-top: 18px; }
+.profile dl div { padding: 10px; border-radius: 4px; background: #0e1823; }
+.profile dt { font-size: 12px; color: var(--dim); }
+.profile dd { font-weight: 600; font-size: 18px; }
+.profile h3 { margin-top: 18px; font-size: 14px; }
+.help ul { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 0 0 12px; list-style: none; }
+.help li { display: flex; gap: 12px; align-items: center; }
+.help kbd { min-width: 80px; background: #ffffff0d; border: 1px solid var(--line); border-radius: 5px; padding: 3px 7px; text-align: center; }
+.help p { line-height: 1.8; margin: 12px 0; color: #b4c2cf; }
+.link-box { width: 95%; padding: 10px; background: #0e1520; margin: 15px; cursor: text; }
+
+@media (min-width: 1610px) {
+  .entry { font-size: 14px; }
+  .counts small { display: inline; }
+  .player { padding: 15px; }
+}
+@media (max-width: 1230px), (max-height: 820px) {
+  :host { --panel-w: clamp(162px, 15.3vw, 213px); --pad: 12px; }
+  .side { gap: 12px; }
+  .player { padding: 11px 12px; gap: 8px; }
+  .agent { font-size: 14px; }
+  .identity { row-gap: 3px; }
+  .counts { padding-top: 7px; }
+  .effects { gap: 3px; font-size: 10px; }
+  .evolution { gap: 10px; }
+  .evolution > span { gap: 4px; }
+  .effects span { padding: 2px 4px; }
+  .in-hand .new-tag { font-size: 9px; }
+  .deck-controls { gap: 3px; }
+}
+@media (max-width: 1050px), (max-height: 575px) {
+  .with-log aside {
+    position: absolute; top: 0; right: 0; height: 100%;
+    width: min(90%, 356px); z-index: 2; box-shadow: -14px 0 45px #02081157;
+  }
+  .with-log .scrim { display: block; position: absolute; inset: 0; background: #040b145c; z-index: 1; }
+  .tool span { display: none; }
+  .original span { display: inline; }
+  .deck-controls { gap: 1px; }
+  .position { gap: 9px; }
+  .preferences { gap: 3px; }
+  .status { font-size: 11px; }
+}
+@media (max-height: 706px) {
+  header { height: 46px; }
+  .table { --ribbon: 38px; }
+  footer { padding-bottom: 4px; }
+  .track { margin-top: 0; height: 19px; }
+  .transport { min-height: 42px; }
+  .deck-controls .primary { width: 37px; height: 37px; }
+  .player { gap: 5px; padding: 8px 10px; }
+  .agent { font-size: 13px; }
+  .life b { font-size: 22px; }
+  .bar { margin-top: 4px; }
+  .pp { row-gap: 4px; }
+  .pips { height: 5px; }
+  .counts { padding-top: 5px; }
+  .entry { padding: 7px; }
+  .log-head { height: 43px; }
+}
+@media (max-width: 865px) {
+  .deck-controls .tool:first-child, .deck-controls .tool:last-child { display: none; }
+  .deck-controls .tool:not(.primary) { width: 33px; padding: 0; min-width: 30px; }
+  .position { font-size: 12px; }
+  .jump select { font-size: 12px; }
+  .agent { font-size: 13px; }
+  nav { gap: 0; }
+}
+@media (max-width: 760px) and (min-height: 510px) {
+  :host { --pad: 9px; --panel-w: 0px; }
+  header { height: 47px; gap: 8px; }
+  .brand { font-size: 15px; gap: 4px; }
+  .brand svg { width: 21px; }
+  .table { --ribbon: 34px; }
+  .side { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); gap: 0; }
+  .side.bottom { grid-template-rows: minmax(0,1fr) auto; }
+  .side.bottom .zones { grid-row: 1; }
+  .player {
+    max-height: none; display: grid;
+    grid-template-columns: minmax(0,1fr) auto auto;
+    grid-template-areas: 'id id hp' 'pp evo numbers';
+    align-items: center; gap: 3px 10px;
+    padding: 6px 9px; border-radius: 8px;
+  }
+  .top .player { margin-top: 6px; }
+  .bottom .player { margin-bottom: 6px; }
+  .identity { grid-area: id; flex-wrap: nowrap; gap: 7px; min-width: 0; }
+  .agent { white-space: nowrap; display: block; min-width: 0; width: auto; font-size: 12px; }
+  .active { font-size: 0; gap: 0; }
+  .seat-mark { flex-shrink: 0; font-size: 11px; }
+  .vitals { grid-area: hp; }
+  .life { justify-content: flex-end; gap: 4px; }
+  .life b { font-size: 19px; }
+  .life strong { margin-left: 0; font-size: 12px; }
+  .life .icon { width: 15px; }
+  .bar, .effects, .evolution i { display: none; }
+  .pp { grid-area: pp; flex-wrap: nowrap; gap: 4px; }
+  .pp b { font-size: 14px; }
+  .pp .pips { flex: 1; gap: 1px; height: 5px; }
+  .pp .stat-label, .pp > span:not(.pips), .life > span, .stat-label { font-size: 11px; }
+  .counts { grid-area: numbers; border: 0; gap: 9px; padding: 0; }
+  .counts > span { font-size: 12px; gap: 2px; }
+  .counts .icon { width: 13px; }
+  .evolution { grid-area: evo; font-size: 12px; gap: 7px; }
+  .zones { grid-template-rows: 40fr 60fr; }
+  .bottom .zones { grid-template-rows: 60fr 40fr; }
+  .card-name { font-size: 10px; }
+  .keywords { font-size: 9px; }
+  .piece-info { gap: 1px; }
+  .source-art { width: 25px; }
+  .ribbon { gap: 6px; font-size: 12px; }
+  .ribbon-text { max-width: none; }
+  .ribbon .life-change { font-size: 11px; }
+  .line { min-width: 1px; }
+  .position { flex-wrap: wrap; row-gap: 0; }
+  .jump select { padding: 0 17px 0 3px; height: 25px; border: 0; }
+  .jump .icon { right: 0; }
+  .preferences .tool { padding: 0; }
+  .step { font-size: 11px; padding-left: 4px; }
+  .peek { display: none; }
+  .help ul { grid-template-columns: 1fr; gap: 10px; }
+  .profile dl { grid-template-columns: repeat(3,1fr); }
+  .card-detail { grid-template-columns: minmax(0,1fr); padding: 18px; gap: 12px; }
+  .full-art { width: min(230px, 35vh); margin: auto; }
+}
+@media (max-width: 610px) {
+  header { gap: 6px; }
+  header h1, .original span { display: none; }
+  .tool.original { border: none; padding: 0; margin-left: 1px; }
+  nav { gap: 0; }
+  nav .tool { min-width: 34px; padding: 0 7px; }
+  .status { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 60px; display: block; }
+  .deck-controls .primary { width: 39px; height: 39px; margin: 0 2px; }
+  .deck-controls .tool:not(.primary) { min-width: 27px; width: 29px; }
+  .transport { gap: 3px; grid-template-columns: minmax(0,1fr) auto auto; min-height: 48px; }
+  .jump select { padding-left: 0; font-size: 11px; max-width: calc(100vw - 260px); }
+  .speed select { padding: 0 13px 0 5px; font-size: 11px; }
+  .speed .icon { right: 2px; width: 11px; }
+  .preferences { gap: 0; }
+  .preferences .tool { width: 27px; min-width: 25px; }
+  .preferences .tool svg { width: 16px; }
+  .snapshot-label { font-size: 11px; }
+  .evo-tag, .amulet-tag, .new-tag, .in-hand .new-tag, .used, .boost { padding: 1px 3px; font-size: 9px; border-radius: 3px; }
+  .evo-tag .icon { display: none; }
+  .in-hand .new-tag { font-size: 0; padding: 0; width: 6px; height: 6px; border-radius: 50%; }
+  .in-hand .card-name { -webkit-line-clamp: 1; font-size: 9px; }
+  .opening .in-hand .card-name { font-size: 10px; }
+  .on-field { border-width: 1px; }
+  .atk, .def { min-width: 18px; border-width: 1px; }
+  .cost { border-width: 1px; min-width: 15px; }
+  .result { gap: 3px; font-size: 11px; }
+  .ribbon .line { display: none; }
+}
+@media (max-width: 379px) {
+  .brand b { font-size: 13px; }
+  .status:not(:disabled) { width: 22px; }
+  .status:disabled { display: none; }
+  nav .tool { min-width: 29px; padding: 0 5px; }
+  .preferences .tool { display: none; }
+  .jump select { max-width: 99px; }
+  .player { column-gap: 6px; }
+  .pp .pips { display: none; }
+}
+@media (max-height: 575px) and (min-width: 761px), (max-height: 509px) {
+  :host { --panel-w: clamp(119px, 18vw, 164px); --pad: 8px; }
+  header { height: 35px; gap: 8px; }
+  .brand { font-size: 15px; }
+  .brand svg { width: 22px; }
+  h1 { font-size: 12px; }
+  .tool { min-width: 30px; height: 29px; padding: 0 6px; }
+  .table { --ribbon: 26px; }
+  .ribbon, .ribbon .actor { font-size: 11px; }
+  .source-art { width: 21px; }
+  .side { gap: 6px; }
+  .player { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 6px 8px; max-height: none; border-radius: 7px; }
+  .identity, .evolution, .counts { grid-column: span 2; }
+  .identity { gap: 4px; flex-wrap: nowrap; overflow: hidden; }
+  .agent { font-size: 11px; display: block; white-space: nowrap; width: auto; }
+  .seat-mark { flex-shrink: 0; font-size: 11px; line-height: 14px; }
+  .evolution { font-size: 12px; justify-content: space-between; }
+  .active, .effects, .bar, .pips, .life > span, .life strong, .evolution i, .evo-tag svg, .used, .in-hand .new-tag { display: none; }
+  .life b, .pp b { font-size: 15px; }
+  .life svg, .counts svg { width: 13px; height: 13px; }
+  .pp, .counts > span { gap: 3px; font-size: 11px; flex-wrap: nowrap; }
+  .pp > span:not(.pips), .stat-label, .extra { font-size: 10px; padding: 0; }
+  .counts { padding-top: 3px; }
+  .track { height: 15px; }
+  .transport { min-height: 34px; grid-template-columns: 1fr auto 1fr; gap: 4px; }
+  .deck-controls .tool:not(.primary) { height: 30px; }
+  .deck-controls .primary { min-width: 32px; width: 32px; height: 32px; }
+  .speed select, .jump select { height: 26px; font-size: 11px; }
+  .position { font-size: 11px; }
+  .track input::-webkit-slider-thumb { width: 12px; height: 12px; }
+  .peek { display: none; }
+  .piece, .back, .slot { border-radius: 5px; border-width: 1px; }
+  .card-name, .in-hand .card-name, .keywords { font-size: 9px; -webkit-line-clamp: 1; }
+  .evo-tag, .new-tag, .amulet-tag { font-size: 8px; padding: 1px 2px; }
+  .atk, .def, .cost { border-width: 1px; min-width: 14px; font-size: 10px; }
+  .piece-info { gap: 0; }
+}
+@media (max-height: 430px) {
+  .in-hand .card-name, .keywords { display: none; }
+  .opening .in-hand .card-name { display: block; }
+  .piece-info { bottom: 17%; }
+  .pp .stat-label { display: none; }
+  .log-head { height: 36px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation: none; }
+}
+
+/* Reveal a complete card only once its image has finished loading. */
+.art:not(.loaded) img { opacity: 0; }
+.opening .in-hand .art:not(.loaded) ~ .cost { display: flex; }
+.opening .in-hand .art:not(.loaded) .placeholder {
+  inset: 5% 7%; border-radius: 9px; border: 1px solid #526173;
+  background: radial-gradient(ellipse,#26394c,#182635);
+}
+.art.loaded .placeholder, .opening .in-hand .art.loaded ~ .cost { display: none; }
+.deck-controls .primary { flex-shrink: 0; }
+.tool[data-do=compare][aria-pressed=true], .before-tag { color: var(--gold); background: #67482450; }
+.tool[data-do=compare][aria-pressed=true] .icon { color: var(--gold); }
+.before-tag { padding: 2px 6px; border-radius: 5px; font-size: .85em; white-space: nowrap; }
+.before .ribbon { position: relative; z-index: 1; background: linear-gradient(90deg, #11182277,#171c26 29% 71%,#11182277); }
+.before .piece.leaving, .before .focus-target {
+  border-color: #ff7e84; box-shadow: 0 0 0 2px #ff708558,0 0 15px #ff657f2e;
+}
+.before .piece.focus-source { border-color: var(--gold); box-shadow: 0 0 0 2px #ffd9856b,0 0 15px #ffd98542; }
+.gone {
+  position: absolute; display: block; top: 4%; right: 4%; padding: 2px 5px;
+  border-radius: 4px; color: #fff; background: #9c2b43;
+  font-size: clamp(10px,1.3cqw,13px); font-weight: 600;
+}
+.attack-path { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+@media (min-width: 900px) and (min-height: 650px) {
+  .on-field .card-name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; text-wrap: balance; }
+  .piece-info { bottom: 15%; }
+  .in-hand .piece-info { bottom: 5%; }
+  .amulet .piece-info { bottom: 7%; }
+}
+@media (max-width: 640px) {
+  header .brand b { display: none; }
+  .status { max-width: 68px; }
+  .gone { padding: 1px 2px; font-size: 9px; }
+  .in-hand .gone { font-size: 0; padding: 0; width: 6px; height: 6px; border-radius: 50%; }
+}
+@media (max-width: 380px) {
+  .preferences .tool { display: none; }
+}
+.aim .ribbon {
+  justify-content: flex-start;
+  background: none;
+  z-index: auto;
+}
+.aim .ribbon > :not(.before-tag, .actor) { display: none; }
+.aim .ribbon .actor::after { content: '攻击'; }
+.aim .ribbon .before-tag { margin-left: max(0px, calc((var(--panel-w) - 130px) / 2)); }
+@media (max-width: 760px) {
+  .aim .ribbon .actor { display: none; }
+}\r
+.official { display: inline-flex; gap: 6px; align-items: center; margin-top: 14px; font-size: 13px; }
+.peek .official { display: none; }\r
+`;
+
+  // src/html.js
+  var Markup = class {
+    constructor(value) {
+      this.value = value;
+    }
+    toString() {
+      return this.value;
+    }
+  };
+  var entities = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  function encode(value) {
+    if (value == null || value === false) return "";
+    if (value instanceof Markup) return value.value;
+    if (Array.isArray(value)) return value.map(encode).join("");
+    return String(value).replace(/[&<>"']/g, (ch) => entities[ch]);
+  }
+  function html(parts, ...fields) {
+    let result = parts[0];
+    fields.forEach((v, i) => {
+      result += encode(v) + parts[i + 1];
+    });
+    return new Markup(result);
+  }
+  var paths = {
+    logo: "M12 2 3 7v10l9 5 9-5V7L12 2Zm0 0v5m0 10v5M3 7l4 2.3M21 7l-4 2.3M3 17l4-2.3M21 17l-4-2.3M12 7l5 5-5 5-5-5 5-5Z",
+    play: "M6 4 20 12 6 20Z",
+    pause: "M6 5h4v14H6zM14 5h4v14h-4z",
+    prev: "M6 5v14M18 5l-9 7 9 7Z",
+    next: "M18 5v14M6 5l9 7-9 7Z",
+    back: "m12 6-6 6 6 6m7-12-6 6 6 6",
+    forward: "m5 6 6 6-6 6m7-12 6 6-6 6",
+    again: "M4 11a8 8 0 1 1 2 7M4 5v6h6",
+    first: "M5 5v14M18 5l-7 7 7 7",
+    last: "M19 5v14M6 5l7 7-7 7",
+    swap: "M5 3 2 6l3 3M2 6h13a5 5 0 0 1 5 5M19 21l3-3-3-3m3 3H9a5 5 0 0 1-5-5",
+    compare: "M3 4h7v16H3ZM14 4h7v16h-7ZM12 2v20",
+    flip: "M4 7h14l-4-4m4 14H4l4 4M4 7v4m14 6v-4",
+    eye: "M2 12c5-9 15-9 20 0-5 9-15 9-20 0Zm13 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+    blind: "m3 3 18 18M10 5c5-1 9 2 12 7l-3 4M6 7l-4 5c4 6 8 8 14 6M9 9a4 4 0 0 0 6 6",
+    link: "m10 13 4-4m-5 1-3 3a4 4 0 0 0 6 6l3-3M9 8l3-3a4 4 0 0 1 6 6l-3 3",
+    log: "M3 5h18v14H3zM15 5v14M6 9h6m-6 4h5",
+    text: "M4 5h16M4 10h16M4 15h16M4 20h9",
+    close: "M5 5l14 14M5 19 19 5",
+    down: "m6 9 6 6 6-6",
+    hp: "M12 21 3 12C-3 5 6 0 12 7 18 0 27 5 21 12Z",
+    deck: "m4 8 8-4 8 4-8 4-8-4Zm0 4 8 4 8-4M4 16l8 4 8-4",
+    hand: "M9 19h11V4H9zm-4-3L2 7l4-1M6 20 4 5",
+    grave: "M4 20h16M6 17V9a6 6 0 0 1 12 0v8M9 10h6m-3-3v7",
+    shield: "M12 2 4 5v6q0 7 8 11 8-4 8-11V5Z",
+    start: "M12 2q1 9 10 10-9 1-10 10-1-9-10-10 9-1 10-10Z",
+    card: "m7 3 13 3-4 16-13-3L7 3Zm4 6-2 3 2 3 2-3-2-3Z",
+    attack: "M5 19 19 5M18 11l2-7-7 2L6 13l5 5 7-7ZM3 12l9 9m-9-4 4 4",
+    end: "M5 20V4c5-6 9 5 15 0v10c-6 5-10-6-15 0",
+    evolve: "m5 12 7-7 7 7m-7-7v15",
+    super: "m5 11 7-7 7 7M5 19l7-7 7 7",
+    act: "m13 2-9 12h7l-1 8 10-13h-8Z",
+    other: "M5 12h14m-6-6 6 6-6 6",
+    fuse: "M4 5q8 0 8 7t8 7m0-14q-8 0-8 7t-8 7",
+    crown: "m3 6 5 5 4-8 4 8 5-5-2 11H5ZM6 21h12",
+    info: "M12 3a9 9 0 1 0 .01 0M12 11v6m0-10v.5",
+    keyboard: "M2 5h20v14H2ZM6 9h.3M10 9h.3M14 9h.3M18 9h.3M6 12h.3M10 12h.3M14 12h.3M18 12h.3M8 15h8",
+    plus: "M5 12h14M12 5v14",
+    minus: "M5 12h14",
+    menu: "M4 6h16M4 12h16M4 18h16",
+    refresh: "M3 11a9 9 0 0 1 16-5l2 3M21 4v5h-5m5 4a9 9 0 0 1-16 5l-2-3M3 20v-5h5"
+  };
+  function icon(key, size = 18) {
+    const fill = ["play", "pause", "hp"].includes(key) ? "currentColor" : "none";
+    return html`<svg class="icon i-${key}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="${fill}"
+    stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="${paths[key] || paths.other}"/></svg>`;
+  }
+  function tool(id, symbol, title, label = "", cls = "") {
+    return html`<button type="button" class="tool ${cls}" data-do="${id}" title="${title}" aria-label="${title}">
+    ${icon(symbol)}${label && html`<span>${label}</span>`}</button>`;
+  }
+
+  // src/replay.js
+  var SIDES = ["first", "second"];
+  var SEATS = ["先手", "后手"];
+  var TYPE = { follower: "随从", spell: "法术", amulet: "护符" };
+  var clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+  var signed = (n) => n > 0 ? "+" + n : String(n);
+  var list = (value) => Array.isArray(value) ? value : [];
+  function route(url) {
+    const { pathname, searchParams } = new URL(url);
+    const path = /^\/games\/([a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12})\/?$/i.exec(pathname);
+    if (!path) return null;
+    const seq = searchParams.get("seq");
+    return {
+      id: path[1],
+      seq: /^\d+$/.test(seq ?? "") ? Number(seq) : null
+    };
+  }
+  function stepUrl(url, logSeq) {
+    const result = new URL(url);
+    if (logSeq == null) result.searchParams.delete("seq");
+    else result.searchParams.set("seq", logSeq);
+    return result.href;
+  }
+  var opening = (frame) => frame.phase?.startsWith("mulligan");
+  function activeSeat(frame) {
+    if (frame.phase === "finished") return null;
+    if (opening(frame)) return frame.phase === "mulligan_second" ? 1 : 0;
+    return frame.turnCount % 2;
+  }
+  function turnLabel(frame) {
+    if (opening(frame)) return "起手换牌";
+    const seat = frame.turnCount % 2;
+    return `第 ${frame[SIDES[seat]].turnCount || Math.floor(frame.turnCount / 2) + 1} 回合 · ${SEATS[seat]}`;
+  }
+  var KEYWORDS = {
+    "疾走": "疾驰",
+    "突進": "突进",
+    "守護": "守护",
+    "守護無視": "无视守护",
+    "必殺": "毁灭",
+    "ドレイン": "虹吸",
+    "オーラ": "灵气",
+    "バリア": "屏障",
+    "威圧": "威慑",
+    "潜伏": "潜行",
+    "強制対象": "强制目标",
+    "指定攻撃": "指定攻击",
+    "攻撃不能": "无法攻击",
+    "破壊耐性": "破坏抗性",
+    "ダメージ耐性": "伤害抗性"
+  };
+  function keywords(card) {
+    return String(card.keywords || "").trim().split(/\s+/).filter(Boolean).map((k) => KEYWORDS[k] || k);
+  }
+  function diffZone(before, after) {
+    const pairs = [];
+    before.forEach((a, i) => after.forEach((b, j) => {
+      if (a.cardId !== b.cardId) return;
+      const different = [
+        "isEvolved",
+        "isSuperEvolved",
+        "cost",
+        "attack",
+        "defense",
+        "keywords",
+        "attacksThisTurn",
+        "actedThisTurn",
+        "boosts",
+        "countdown"
+      ].reduce((n, k) => n + Number(a[k] !== b[k]), 0);
+      pairs.push({ i, j, score: different * 20 + Math.abs(i - j) });
+    }));
+    const used = /* @__PURE__ */ new Set();
+    const previous = /* @__PURE__ */ new Map();
+    for (const { i, j } of pairs.sort((x, y) => x.score - y.score)) {
+      if (used.has(i) || previous.has(j)) continue;
+      used.add(i);
+      previous.set(j, before[i]);
+    }
+    return {
+      previous,
+      arrived: after.filter((_, j) => !previous.has(j)),
+      left: before.filter((_, i) => !used.has(i))
+    };
+  }
+  function diffHand(before, after, played) {
+    const candidates = played ? before.filter((c) => c.name === played) : [];
+    if (candidates.length !== 1) return diffZone(before, after);
+    const original = candidates[0];
+    const diff = diffZone(before.filter((c) => c !== original), after);
+    diff.left.push(original);
+    return diff;
+  }
+  function getChanges(frame, prev, side, played) {
+    const p = frame[side], old = prev?.[side] || p;
+    const hand = frame[side + "Hand"];
+    return {
+      life: p.life - old.life,
+      board: diffZone(old.board, p.board),
+      hand: diffHand(prev ? prev[side + "Hand"] : hand, hand, played),
+      pp: p.pp - old.pp,
+      deck: p.deckCount - old.deckCount
+    };
+  }
+  function normalizeFrame(frame, revealed) {
+    if (!frame?.first || !frame?.second) throw Error("这场对局的场面数据不完整。");
+    const clean = { ...frame };
+    for (const side of SIDES) {
+      const p = frame[side];
+      if (!Array.isArray(p.board)) throw Error("无法识别这场对局的战场格式。");
+      clean[side] = { ...p, crests: list(p.crests) };
+      clean[side + "Hand"] = revealed ? list(frame[side + "Hand"]) : [];
+    }
+    return clean;
+  }
+  function makeReplay(game) {
+    const history2 = list(game?.replayFrames);
+    const source = history2.length ? history2 : game?.current ? [game.current] : [];
+    if (!source.length) throw Error("网站暂未提供可用的场面快照。");
+    const logs = new Map(list(game.logs).map((log) => [log.seq, log]));
+    const frames = source.map((f) => normalizeFrame(f, game.handsRevealed === true));
+    const names = /* @__PURE__ */ new Map();
+    const turns = [];
+    const steps = frames.map((frame, i) => {
+      const prev = frames[i - 1];
+      const logSeq = (frame.seq ?? i) - 1;
+      const log = logs.get(logSeq);
+      const seat = log?.seat ?? (prev ? activeSeat(prev) : null);
+      const desc = frame.description || log?.description || "";
+      const played = desc.match(/^(.+?)を(?:(?:エンハンス|アクセラレート|結晶)で)?プレイ(?:（|$)/)?.[1];
+      const label = turnLabel(frame);
+      if (!i || label !== turns.at(-1).label) turns.push({ index: i, label });
+      for (const side of SIDES) {
+        for (const c of [...frame[side].board, ...frame[side + "Hand"]]) {
+          if (c.name && c.cardId) names.set(c.name, c.cardId);
+        }
+      }
+      return {
+        index: i,
+        frame,
+        prev,
+        seat,
+        logSeq: logSeq >= 0 ? logSeq : null,
+        desc,
+        type: log?.actionType,
+        turn: turns.length - 1,
+        changes: SIDES.map((side, i2) => getChanges(frame, prev, side, prev && seat === i2 ? played : null))
+      };
+    });
+    return {
+      game,
+      steps,
+      turns,
+      names,
+      hasHistory: history2.length > 0,
+      live: game.status === "playing",
+      last: steps.length - 1,
+      atSeq(seq) {
+        if (seq == null) return 0;
+        const i = steps.findIndex((s) => s.logSeq != null && s.logSeq >= seq);
+        return i < 0 ? steps.length - 1 : i;
+      }
+    };
+  }
+  function turnJump(replay, index, dir) {
+    const { steps, turns, last } = replay;
+    const turn = steps[index].turn;
+    if (dir > 0) return turns[turn + 1]?.index ?? last;
+    return index > turns[turn].index ? turns[turn].index : turns[turn - 1]?.index ?? 0;
+  }
+  function outcome(game) {
+    if (game.isAborted) return "对局中止";
+    if (game.winnerSeat === 0 || game.winnerSeat === 1) return SEATS[game.winnerSeat] + "获胜";
+    return game.turnCount >= 80 ? "双方落败" : "平局";
+  }
+
+  // src/actions.js
+  var verbs = [
+    ["をエンハンスでプレイ", "爆能强化", "play"],
+    ["をアクセラレートでプレイ", "激奏", "play"],
+    ["を結晶でプレイ", "结晶", "play"],
+    ["をプレイ", "使用", "play"],
+    ["を超進化", "超进化", "super"],
+    ["を進化", "进化", "evolve"],
+    ["をアクト", "启动", "act"],
+    ["を融合", "融合", "fuse"]
+  ];
+  function translator(names, catalog) {
+    const translations = /* @__PURE__ */ new Map();
+    for (const [jp, id] of names) {
+      const cn = catalog.get(id)?.name;
+      if (cn) translations.set(jp, cn);
+    }
+    const pattern = [...translations.keys()].sort((a, b) => b.length - a.length).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+    const regex = pattern ? new RegExp(pattern, "g") : null;
+    return (text) => regex ? String(text).replace(regex, (jp) => translations.get(jp)) : String(text);
+  }
+  function explanation(raw, translate) {
+    return translate(raw).replaceAll("エクストラPP使用", "使用额外 PP").replaceAll("対象：敵『", "目标为敌方「").replaceAll("対象：自陣『", "目标为己方「").replaceAll("対象：相手リーダー", "目标为敌方主战者").replaceAll("対象：自分リーダー", "目标为己方主战者").replace(/『(.+?)』を捨てる/g, "弃置「$1」").replaceAll("』", "」").replaceAll("『", "「").replaceAll("手札のカードを選択", "选择手牌").replaceAll("モード", "模式 ").replaceAll("相手の場のフォロワーすべてを", "敌方所有随从 ").replaceAll("自分のデッキから1枚を引く・自分のリーダーを3回復", "抽 1 张牌，己方主战者回复 3 点生命").replaceAll("、", "，");
+  }
+  var removeStats = (text) => text.replace(/\(\d+\/\d+\)$/, "");
+  function describe(step, translate = String) {
+    const { desc, type, logSeq, seat } = step;
+    if (logSeq == null) return { kind: "start", text: "对局开始 · 抽取起始手牌" };
+    if (type === "mulligan" || desc.includes("マリガン")) {
+      const count = desc.match(/(\d+)\s*枚/)?.[1];
+      return { kind: "swap", text: count === "0" ? "保留全部手牌" : count ? `更换 ${count} 张手牌` : "起手换牌" };
+    }
+    if (type === "end_turn" || desc.endsWith("がターン終了")) {
+      return { kind: "end", text: "结束回合" };
+    }
+    if (type === "resign" || desc.includes("リタイア")) return { kind: "end", text: "认输" };
+    const parts = desc.match(/^(.*?)(?:（(.+)）)?$/);
+    const title = parts?.[1] || desc;
+    const detail = explanation(parts?.[2] || "", translate);
+    if (title.endsWith("を攻撃")) {
+      const line = title.slice(0, -3);
+      const attackers = step.prev?.[SIDES[seat]]?.board || [];
+      const sourceName = attackers.map((c) => c.name).filter(Boolean).sort((a, b) => b.length - a.length).find((n) => line.startsWith(n + "で") || line.startsWith(n + "("));
+      const pos = line.indexOf("で", sourceName?.length || 0);
+      if (pos > 0) {
+        const source = removeStats(line.slice(0, pos));
+        const target = removeStats(line.slice(pos + 1));
+        const leader = target === "リーダー";
+        const dest = leader ? "主战者" : translate(target);
+        return { kind: "attack", source, target, leader, detail, text: `${translate(source)} → ${dest}` };
+      }
+    }
+    for (const [suffix, label, kind] of verbs) {
+      if (!title.endsWith(suffix)) continue;
+      const source = removeStats(title.slice(0, -suffix.length));
+      const enemy = parts?.[2]?.match(/対象：敵『(.+?)』/)?.[1];
+      const target = enemy && removeStats(enemy);
+      const leader = parts?.[2]?.includes("対象：相手リーダー");
+      return { kind, source, target, leader, detail, text: `${label} ${translate(source)}` };
+    }
+    return { kind: "other", text: translate(title) || "场面更新", detail };
+  }
+  function changeSummary(step, translate, showHand) {
+    if (!step.prev) return [];
+    const summary = [];
+    const names = (cards) => {
+      const counts = /* @__PURE__ */ new Map();
+      for (const c of cards) counts.set(c.name, (counts.get(c.name) || 0) + 1);
+      return [...counts].map(([name, n]) => translate(name) + (n > 1 ? " ×" + n : "")).join("、");
+    };
+    for (const [i, { board, hand }] of step.changes.entries()) {
+      if (board.arrived.length) summary.push(`${SEATS[i]}入场 · ${names(board.arrived)}`);
+      if (board.left.length) summary.push(`${SEATS[i]}离场 · ${names(board.left)}`);
+      if (showHand && hand.arrived.length) summary.push(`${SEATS[i]}入手 · ${names(hand.arrived)}`);
+    }
+    return summary;
+  }
+
+  // src/shell.js
+  var brand = html`<div class="brand">${icon("logo", 28)}<b>SV AiRENA</b></div>`;
+  function controls(replay) {
+    const { turns, last, hasHistory, live } = replay;
+    return html`<header>
+    ${brand}
+    <h1>${live ? "实时观战" : "对局回放"}</h1>
+    <button class="status" type="button" data-do="retry-cards" hidden></button>
+    <nav aria-label="查看选项">
+      ${live && tool("reload", "refresh", "刷新当前场面", "刷新", "important")}
+      ${last ? tool("compare", "compare", "对比操作前的场面 (B)", "操作前") : ""}
+      ${tool("hands", "eye", "切换手牌显示 (H)", "手牌")}
+      ${tool("flip", "flip", "翻转视角 (F)", "翻转")}
+      ${tool("share", "link", "复制当前步骤的回放链接", "复制链接")}
+      ${tool("log", "log", "显示或收起行动记录 (L)", "记录")}
+      ${tool("original", "text", "切回原版文字页面 (Esc)", "原版页面", "original")}
+    </nav>
+  </header>
+  <main>
+    <section class="table" aria-label="对局场面"></section>
+    <button class="scrim" type="button" data-do="log" aria-label="收起记录"></button>
+    <aside>
+      <div class="log-head"><h2>行动记录</h2><span>${hasHistory ? last : replay.game.actionCount || 0}</span>
+        ${tool("log", "close", "收起记录")}
+      </div>
+      <div class="log" aria-label="按操作跳转"></div>
+    </aside>
+  </main>
+  <footer>
+    <div class="track" ${!last ? "hidden" : ""}>
+      <div class="rail"><div class="progress"></div>
+        ${turns.slice(1).map((t) => html`<i style="left:${t.index * 100 / last}%"></i>`)}
+      </div>
+      <input type="range" min="0" max="${last}" value="0" step="1" aria-label="回放进度">
+      <div class="seek-tip" hidden></div>
+    </div>
+    <div class="transport">
+      <div class="position">
+        <label class="jump">
+          <select aria-label="选择回合" ${!last ? "disabled" : ""}>${turns.map((t) => html`<option value="${t.index}">${t.label}</option>`)}</select>
+          ${last ? icon("down", 15) : ""}
+        </label>
+        <span class="step"></span>
+      </div>
+      ${last ? html`<div class="deck-controls">
+        ${tool("start", "first", "回到开局 (Home)")}
+        ${tool("back", "back", "回合起点 / 上一回合 (↑)")}
+        ${tool("prev", "prev", "上一步 (←)")}
+        ${tool("play", "play", "播放 (空格)", "", "primary")}
+        ${tool("next", "next", "下一步 (→)")}
+        ${tool("forward", "forward", "下一回合 (↓)")}
+        ${tool("end", "last", "跳到最后 (End)")}
+      </div>` : html`<div class="snapshot-label">${live ? "观战快照 · 刷新查看最新状态" : "仅有当前场面"}</div>`}
+      <div class="preferences">
+        ${last ? html`<label class="speed">
+          <select aria-label="播放速度">${[0.5, 0.75, 1, 1.5, 2, 3, 4].map((v) => html`<option value="${v}">${v}×</option>`)}</select>
+          ${icon("down", 14)}
+        </label>` : ""}
+        ${tool("help", "keyboard", "查看快捷键与说明 (?)")}
+      </div>
+    </div>
+  </footer>
+  <div class="peek" hidden></div>
+  <dialog aria-labelledby="modal-heading">
+    <div class="modal-head"><b id="modal-heading"></b>${tool("close", "close", "关闭 (Esc)")}</div>
+    <div class="modal-body"></div>
+  </dialog>
+  <div class="toast" role="status" hidden></div>`;
+  }
+  function entry(step, action, detail, jump) {
+    const { index, logSeq, seat, desc, changes } = step;
+    const meta = [action.detail, ...detail].filter(Boolean);
+    return html`<button type="button" class="entry seat-${seat ?? "none"}"
+    ${jump ? html`data-step="${index}"` : html`disabled`} title="${desc}">
+    <span class="seq">${logSeq == null ? "起始" : "#" + logSeq}</span>
+    <span class="event-mark">${icon(action.kind === "play" ? "card" : action.kind, 15)}</span>
+    <span class="event-body">
+      <span class="event-title">${seat != null && html`<b>${SEATS[seat]}</b>`}${action.text}</span>
+      ${meta.length ? html`<span class="event-extra">${meta.map((s) => html`<span>${s}</span>`)}</span>` : ""}
+    </span>
+    ${changes?.some((c) => c.life) ? html`<span class="hp-delta">${changes.map((c, i) => c.life ? html`<span title="${SEATS[i]}生命变化" class="${c.life < 0 ? "hit" : "heal"}">${signed(c.life)}</span>` : "")}</span>` : ""}
+  </button>`;
+  }
+  function history(view) {
+    const { replay, translate, hidden } = view;
+    if (!replay.hasHistory) {
+      return html`${list(replay.game.logs).map((l) => {
+        const s = { logSeq: l.seq, seat: l.seat, type: l.actionType, desc: l.description || "" };
+        return entry(s, describe(s, translate), [], false);
+      })}`;
+    }
+    return html`${replay.steps.map((step) => {
+      const group = replay.turns[replay.steps[Math.max(0, step.index - 1)].turn];
+      return html`${(step.index === 0 || group.index > 0 && group.index + 1 === step.index) && html`<div class="turn-group">${group.label}</div>`}
+      ${entry(step, describe(step, translate), changeSummary(step, translate, !hidden), true)}`;
+    })}`;
+  }
+  var help = html`<article class="help">
+  <ul>
+    ${[
+    ["空格", "播放 / 暂停"],
+    ["←  →", "上一步 / 下一步"],
+    ["↑  ↓", "回合起点 / 下一回合"],
+    ["Home  End", "开局 / 结局"],
+    ["B", "对比操作前 / 返回结果"],
+    ["F", "翻转上下视角"],
+    ["H", "显示 / 隐藏手牌"],
+    ["L", "展开 / 收起行动记录"],
+    ["Esc", "关闭详情或切回原版"]
+  ].map(([key, label]) => html`<li><kbd>${key}</kbd>${label}</li>`)}
+  </ul>
+  <p>点击卡牌查看完整卡图和能力，点击玩家状态查看纹章和已破坏的随从。时间轴刻度表示回合起点，记录中的 # 编号对应原站操作序号。</p>
+  <p>场面数值来自 SV AiRENA。简中卡图和能力来自
+    <a href="https://shadowverse-wb.com/chs/cards/" target="_blank" rel="noopener noreferrer">官方卡牌库</a>，与旧版本回放可能存在差异。</p>
+  <button type="button" class="refresh-cards" data-do="retry-cards">重新加载卡牌资料</button>
+</article>`;
+
+  // src/catalog.js
+  var OFFICIAL = "https://shadowverse-wb.com";
+  var CACHE_AGE = 7 * 864e5;
+  var hash = (s) => /^[0-9a-f]{32}$/i.test(s) ? s : null;
+  function imageUrl(card, evolved2) {
+    const key = evolved2 && hash(card?.evo) || hash(card?.image);
+    return key ? `${OFFICIAL}/uploads/card_image/chs/card/${key}.png` : "";
+  }
+  function ability(text) {
+    return String(text || "").replace(/<hr>/gi, "\n").replace(/<[^>]+>/g, "").replaceAll("_", " ").replace(/\n+/g, "\n").trim();
+  }
+  function compactSet(payload) {
+    const result = [];
+    const add = (c, e) => {
+      if (!c?.name || !Number.isSafeInteger(c.card_id)) return;
+      const skill = ability(c.skill_text);
+      const evoSkill = ability(e?.skill_text);
+      result.push({
+        id: c.card_id,
+        name: c.name,
+        cost: c.cost,
+        atk: c.atk,
+        life: c.life,
+        class: c.class,
+        type: { 1: "follower", 2: "amulet", 4: "spell" }[c.type],
+        token: Boolean(c.is_token),
+        skill,
+        evoSkill: evoSkill !== skill ? evoSkill : "",
+        image: hash(c.card_image_hash),
+        evo: hash(e?.card_image_hash)
+      });
+    };
+    for (const item of Object.values(payload?.data?.card_details || {})) {
+      add(item.common, item.evo);
+      add(item.common?.starter_card, item.evo?.starter_card);
+    }
+    if (!result.length) throw Error("官方卡包数据格式不可识别");
+    return result;
+  }
+  function packId(cardId) {
+    const prefix = Math.floor(cardId / 1e5);
+    return prefix >= 100 && prefix < 200 ? 9900 + prefix : null;
+  }
+  function requestPack(setId, signal) {
+    return new Promise((resolve, reject) => {
+      if (signal.aborted) return reject(signal.reason);
+      const fail = () => reject(Error(`无法读取简中卡包 ${setId}`));
+      const request = GM_xmlhttpRequest({
+        method: "GET",
+        anonymous: true,
+        url: `${OFFICIAL}/web/CardSet/cardList?card_set_id=${setId}`,
+        headers: { Lang: "chs", Accept: "application/json" },
+        timeout: 15e3,
+        onload(response) {
+          if (response.status !== 200) return fail();
+          try {
+            resolve(compactSet(JSON.parse(response.responseText)));
+          } catch (e) {
+            reject(e);
+          }
+        },
+        onerror: fail,
+        ontimeout: fail,
+        onabort: fail
+      });
+      signal.addEventListener("abort", () => request?.abort(), { once: true });
+    });
+  }
+  function cacheRead(key) {
+    try {
+      const saved = GM_getValue(key, null);
+      if (Array.isArray(saved?.cards) && saved.cards.length) return saved;
+    } catch {
+    }
+    return null;
+  }
+  async function loadCatalog(replay, catalog, onChange, signal, force = false) {
+    const key = (id) => "svwb:chs:v1:" + id;
+    const ids = new Set(replay.names.values());
+    const packs = new Set([...ids].map(packId).filter(Boolean));
+    const add = (items) => {
+      for (const c of items) if (c?.id && c.name) catalog.set(c.id, c);
+    };
+    const queue = [];
+    for (const id of packs) {
+      const cached = cacheRead(key(id));
+      if (cached) add(cached.cards);
+      if (force || !cached || Date.now() - cached.time >= CACHE_AGE) queue.push(id);
+    }
+    const worker = async () => {
+      while (!signal.aborted && queue.length) {
+        const id = queue.shift();
+        try {
+          const cards = await requestPack(id, signal);
+          if (signal.aborted) return;
+          add(cards);
+          try {
+            GM_setValue(key(id), { time: Date.now(), cards });
+          } catch {
+          }
+          onChange(false);
+        } catch (error) {
+          if (!signal.aborted) console.warn("[SV Replay]", error.message);
+        }
+      }
+    };
+    if (queue.length) {
+      onChange(false);
+      await Promise.all([worker(), worker(), worker()]);
+    }
+    if (!signal.aborted) onChange(true);
+  }
+  async function fetchGame(id, signal) {
+    const response = await fetch(`https://api.sv-ai-arena.dev/api/games/${id}/spectate`, {
+      credentials: "omit",
+      signal
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      if (data?.error === "replay_incompatible_rules_version") throw Error("网站当前不支持这个规则版本的回放。");
+      if (response.status === 401 || response.status === 403) throw Error("这场对局未开放公开观战，请查看原版页面。");
+      throw Error(`读取公开回放失败 (HTTP ${response.status})`);
+    }
+    const game = await response.json();
+    if (game.gameId?.toLowerCase() !== id.toLowerCase()) throw Error("回放与当前对局不匹配。");
+    return game;
+  }
+
+  // src/board.js
+  var range = (n) => Array.from({ length: clamp(n, 0, 30) }, (_, i) => i);
+  var evolved = (c) => c.isSuperEvolved ? "超进化" : c.isEvolved ? "进化" : "";
+  var displayName = (card, meta) => meta?.name || card.name || "#" + card.cardId;
+  function art(card, meta, priority = "auto") {
+    const src = imageUrl(meta, evolved(card));
+    return html`<span class="art">
+    <span class="placeholder">${icon("logo", 30)}</span>
+    ${src && html`<img alt="" referrerpolicy="no-referrer" draggable="false" decoding="async"
+      fetchpriority="${priority}" src="${src}" data-id="${card.cardId}">`}
+  </span>`;
+  }
+  function cardFlags(c) {
+    const flags = keywords(c);
+    if (c.countdown != null) flags.unshift(`吟唱 ${c.countdown}`);
+    if (c.stackCount != null) flags.unshift(`堆叠 ${c.stackCount}`);
+    if (c.cantAttack) flags.push("无法攻击");
+    if (c.actedThisTurn) flags.push("已启动");
+    if (c.boosts) flags.push("增幅 " + c.boosts);
+    if (c.x) flags.push("X=" + c.x);
+    if (c.fused) flags.push(c.fusedThisTurn ? "本回合融合" : "已融合");
+    if (c.atkMod || c.defMod) flags.push(`${signed(c.atkMod || 0)}/${signed(c.defMod || 0)}`);
+    return flags;
+  }
+  function piece(view, card, seat, zone, index) {
+    const { step, catalog, action } = view;
+    const meta = catalog.get(card.cardId);
+    const hand = zone === "hand";
+    const name = displayName(card, meta);
+    const flags = cardFlags(card);
+    const diff = step.changes[seat][zone];
+    const before = view.comparing;
+    const wasSource = before && view.targets.source === card;
+    const wasTarget = before && view.targets.target === card;
+    const willLeave = before && diff.left.includes(card);
+    const prev = before ? card : diff.previous.get(index);
+    const stats = !hand && card.attack != null && card.defense != null;
+    const fresh = !prev && step.prev;
+    const state = evolved(card);
+    const evolvedNow = prev && state && state !== evolved(prev);
+    const damage = stats && prev && prev.defense > card.defense ? prev.defense - card.defense : 0;
+    const source = !before && !hand && step.seat === seat && action.source === card.name && (action.kind === "attack" ? card.attacksThisTurn > (prev?.attacksThisTurn ?? 0) : action.kind === "act" ? card.actedThisTurn && !prev?.actedThisTurn : evolvedNow || fresh);
+    const label = [name, hand ? `费用 ${card.cost}` : "", state, stats && `${card.attack}/${card.defense}`, ...flags].filter(Boolean).join(" · ");
+    const classes = [
+      wasSource && "focus-source",
+      wasTarget && "focus-target",
+      willLeave && "leaving",
+      "piece",
+      hand ? "in-hand" : "on-field",
+      fresh && "fresh",
+      source && "source",
+      state && (card.isSuperEvolved ? "super" : "evolved"),
+      damage && "hurt",
+      card.attacksThisTurn > 0 && "attacked",
+      card.type === "amulet" && "amulet"
+    ].filter(Boolean).join(" ");
+    return html`<button type="button" class="${classes}" data-show="${seat}:${zone}:${index}"
+      data-id="${card.cardId}" aria-label="${label}">
+    ${art(card, meta, hand ? "auto" : "high")}
+    ${hand && card.cost != null && html`<span class="cost ${meta && card.cost < meta.cost ? "reduced" : ""}">${card.cost}</span>`}
+    ${!hand && state && html`<span class="evo-tag">${icon(card.isSuperEvolved ? "super" : "evolve", 13)}${state}</span>`}
+    ${!hand && card.type === "amulet" && html`<span class="amulet-tag">护符</span>`}
+    ${!hand && card.attacksThisTurn > 0 && html`<span class="used">${icon("attack", 14)}${card.attacksThisTurn > 1 ? card.attacksThisTurn : ""}</span>`}
+    ${fresh && html`<span class="new-tag">${hand ? "入手" : "入场"}</span>`}
+    ${willLeave && html`<span class="gone">${hand ? "离手" : "离场"}</span>`}
+    ${damage ? html`<span class="loss">−${damage}</span>` : ""}
+    <span class="piece-info">
+      ${!hand && flags.length ? html`<span class="keywords">${flags.join(" · ")}</span>` : ""}
+      <span class="card-name">${name}</span>
+    </span>
+    ${stats && html`<span class="atk ${prev && prev.attack < card.attack ? "rise" : ""}">${card.attack}</span>
+      <span class="def ${card.defense < card.maxDefense ? "wounded" : ""}">${card.defense}</span>`}
+    ${hand && (card.boosts || card.x || card.fused) ? html`<span class="boost">${card.boosts ? "增幅 " + card.boosts : card.x ? "X=" + card.x : "融合"}</span>` : ""}
+  </button>`;
+  }
+  function handZone(view, seat) {
+    const frame = view.displayFrame;
+    const side = SIDES[seat];
+    const count = frame[side].handCount ?? frame[side + "Hand"].length;
+    const visible = !view.hidden && frame[side + "Hand"].length > 0;
+    return html`<div class="zone hand" style="--count:${clamp(count, 1, 12)}" aria-label="${SEATS[seat]}手牌">
+    ${count ? range(count).map((i) => {
+      const c = visible && frame[side + "Hand"][i];
+      return c ? piece(view, c, seat, "hand", i) : html`<span class="back" aria-label="未显示的手牌">${icon("logo", 25)}</span>`;
+    }) : html`<span class="empty-hand">暂无手牌</span>`}
+  </div>`;
+  }
+  function fieldZone(view, seat) {
+    const board = view.displayFrame[SIDES[seat]].board;
+    const start = Math.floor((5 - board.length) / 2);
+    return html`<div class="zone field" aria-label="${SEATS[seat]}场上 ${board.length} 张">
+    ${range(Math.max(5, board.length)).map((i) => {
+      const index = i - Math.max(0, start);
+      const c = board[index];
+      return c ? piece(view, c, seat, "board", index) : html`<span class="slot" aria-hidden="true">${icon("start", 18)}</span>`;
+    })}
+  </div>`;
+  }
+  function crestLabel(c, translate) {
+    const name = translate(c.name).replace(/^信仰：/, "");
+    return [
+      name,
+      c.countdown != null ? `吟唱 ${c.countdown}` : "",
+      c.faith || c.name?.startsWith("信仰") ? `信仰 ${c.faith || 0}` : "",
+      c.stage ? "阶段 " + c.stage : ""
+    ].filter(Boolean).join(" · ");
+  }
+  function playerPlate(view, seat) {
+    const { step, replay, translate } = view;
+    const side = SIDES[seat], p = view.displayFrame[side];
+    const delta = view.comparing ? 0 : step.changes[seat].life;
+    const name = p.agentName || replay.game[side + "AgentName"];
+    const active = activeSeat(view.displayFrame) === seat;
+    const label = opening(view.displayFrame) ? "换牌中" : "行动中";
+    const hp = clamp(100 * p.life / (p.maxLife || 20), 0, 100);
+    return html`<button type="button" class="player ${view.comparing && view.targets.leader === seat ? "focus-target" : ""}" data-player="${seat}" aria-label="查看${SEATS[seat]}状态 · ${name}">
+    <span class="identity">
+      <span class="seat-mark">${SEATS[seat]}</span>
+      ${active && html`<span class="active"><i></i>${label}</span>`}
+      <span class="agent" title="${name}">${name}</span>
+    </span>
+    <span class="vitals">
+      <span class="life ${delta < 0 ? "damaged" : ""}">
+        ${icon("hp", 20)}<b>${p.life}</b><span>/ ${p.maxLife}</span>
+        ${delta ? html`<strong class="${delta > 0 ? "heal" : "hit"}">${signed(delta)}</strong>` : ""}
+      </span>
+      <span class="bar"><i style="width:${hp}%"></i></span>
+    </span>
+    <span class="pp">
+      <span class="stat-label">PP</span> <b>${p.pp}</b><span>/ ${p.maxPp}</span>
+      ${p.canUseExtraPp && html`<strong class="extra" title="可使用额外 PP">+1</strong>`}
+      <span class="pips">${range(Math.max(10, p.maxPp)).map((k) => html`<i class="${k < p.pp ? "filled" : k < p.maxPp ? "spent" : ""}"></i>`)}</span>
+    </span>
+    <span class="evolution">
+      ${["ep", "sep"].map((k) => html`<span class="${k}"><span class="stat-label">${k.toUpperCase()}</span>
+        <b>${p[k]}</b>${range(Math.max(2, p[k])).map((i) => html`<i class="${i < p[k] ? "filled" : ""}"></i>`)}</span>`)}
+    </span>
+    <span class="counts">
+      ${[["hand", "手牌", p.handCount], ["deck", "牌组", p.deckCount], ["grave", "墓场", p.graveyardCount]].map(
+      ([symbol, title, value]) => html`<span title="${title}">${icon(symbol, 15)}<small>${title}</small>${value}</span>`
+    )}
+    </span>
+    <span class="effects">
+      ${p.showRally && html`<span>协作 ${p.rally}</span>`}
+      ${p.crests.length ? html`<span title="${p.crests.map((c) => crestLabel(c, translate)).join("\n")}">纹章 ${p.crests.length}</span>` : ""}
+      ${p.combo > 0 && html`<span>连击 ${p.combo}</span>`}
+      ${icon("info", 14)}
+    </span>
+  </button>`;
+  }
+  function playerSide(view, seat, top) {
+    const mulligan = opening(view.displayFrame);
+    const active = activeSeat(view.displayFrame) === seat;
+    return html`<section class="side seat-${seat} ${top ? "top" : "bottom"} ${active ? "turn" : ""}" data-seat="${seat}">
+    ${playerPlate(view, seat)}
+    <div class="zones">
+      ${handZone(view, seat)}
+      ${!mulligan && fieldZone(view, seat)}
+    </div>
+  </section>`;
+  }
+  function battle(view) {
+    const { step, replay, action, flipped } = view;
+    const end = !view.comparing && !replay.live && step.index === replay.last && (replay.game.status === "finished" || replay.game.isAborted);
+    const id = replay.names.get(action.source);
+    const source = id && view.catalog.get(id);
+    const desc = [step.desc, action.detail].filter(Boolean).join("\n");
+    return html`${playerSide(view, flipped ? 0 : 1, true)}
+    <div class="ribbon seat-${step.seat ?? "none"}" title="${desc}">
+      <span class="line"></span>
+      ${view.comparing && html`<strong class="before-tag">操作前</strong>`}
+      ${end && html`<strong class="result">${icon("crown", 18)}${outcome(replay.game)}</strong>`}
+      ${!end && step.seat != null && html`<span class="actor">${SEATS[step.seat]}</span>`}
+      ${source ? html`<button type="button" class="source-art" data-show="meta:${id}" aria-label="查看${source.name}">${art({}, source)}</button>` : icon(action.kind === "play" ? "card" : action.kind)}
+      <span class="ribbon-text">${action.text}</span>
+      ${!view.comparing && step.changes.map((c, i) => c.life ? html`<span class="life-change ${c.life < 0 ? "hit" : "heal"}">${SEATS[i]} ${icon("hp", 12)} ${signed(c.life)}</span>` : "")}
+      <span class="line"></span>
+    </div>
+    ${playerSide(view, flipped ? 1 : 0, false)}`;
+  }
+  function cardDetail(view, key) {
+    const [seat, zone, index] = key.split(":");
+    const side = SIDES[seat];
+    const frame = view.displayFrame;
+    if (zone === "hand" && view.hidden) return "";
+    const card = seat === "meta" ? { cardId: Number(zone) } : zone === "hand" ? frame[side + "Hand"][index] : frame[side]?.board[index];
+    if (!card) return "";
+    const meta = view.catalog.get(card.cardId);
+    const name = displayName(card, meta);
+    const state = evolved(card);
+    const skill = state && meta?.evoSkill || meta?.skill;
+    const flags = cardFlags(card);
+    if (card.playedThisTurn) flags.push("本回合使用");
+    if (card.attacksThisTurn) flags.push("已攻击 " + card.attacksThisTurn + " 次");
+    return html`<article class="card-detail">
+    <div class="full-art">${art(card, meta)}</div>
+    <div class="detail-text">
+      <div class="eyebrow">${TYPE[card.type || meta?.type] || "卡牌"} ${meta?.token ? " · 衍生牌" : ""} · #${card.cardId}</div>
+      <h2>${name}</h2>
+      ${card.name && name !== card.name && html`<div class="jp">${card.name}</div>`}
+      <div class="traits">
+        ${state && html`<b>${state}</b>`}
+        ${card.cost != null && html`<span>当前费用 ${card.cost}</span>`}
+        ${card.attack != null && html`<span>攻击 ${card.attack}</span><span>生命 ${card.defense} / ${card.maxDefense}</span>`}
+        ${flags.map((flag) => html`<span>${flag}</span>`)}
+      </div>
+      ${meta && html`<p class="base">原始费用 ${meta.cost}${meta.type === "follower" ? ` · 基础攻防 ${meta.atk}/${meta.life}` : ""}</p>`}
+      ${skill && html`<p class="ability">${skill}</p>`}
+      ${meta && !meta.token && html`<a class="official" href="https://shadowverse-wb.com/chs/deck/cardslist/card/?card_id=${meta.id}"
+        target="_blank" rel="noopener noreferrer">在官方卡库中查看 ${icon("link", 14)}</a>`}
+      ${!meta && html`<p class="base">暂无官方简中资料，以上为回放记录。</p>`}
+    </div>
+  </article>`;
+  }
+  function playerDetail(view, seat) {
+    const side = SIDES[seat], player = view.displayFrame[side];
+    const rating = view.replay.game[side + "AgentRating"];
+    const details = [
+      ["生命", `${player.life}/${player.maxLife}`],
+      ["PP", `${player.pp}/${player.maxPp}`],
+      ["可用 PP", player.availablePp],
+      ["进化点", player.ep],
+      ["超进化点", player.sep],
+      ["手牌", player.handCount],
+      ["牌组", player.deckCount],
+      ["墓场", player.graveyardCount],
+      ["消失", player.banishedCount],
+      ["协作", player.rally],
+      ["连击", player.combo],
+      ["己方回合", player.turnCount]
+    ];
+    const countIds = (ids) => {
+      const counts = /* @__PURE__ */ new Map();
+      for (const id of list(ids)) counts.set(id, (counts.get(id) || 0) + 1);
+      return [...counts].map(([id, n]) => html`<span>${view.catalog.get(id)?.name || "#" + id} ×${n}</span>`);
+    };
+    return html`<article class="profile seat-${seat}">
+    <div class="eyebrow">${SEATS[seat]} · 玩家状态</div>
+    <h2>${player.agentName}</h2>
+    ${rating != null && html`<p class="base">对战评分 ${rating}${view.replay.game[side + "AgentProvisional"] ? "（暂定）" : ""}</p>`}
+    <dl>${details.map(([k, v]) => html`<div><dt>${k}</dt><dd>${v ?? "—"}</dd></div>`)}</dl>
+    <h3>纹章</h3>
+    <div class="traits">${player.crests.length ? player.crests.map((c) => html`<span>${crestLabel(c, view.translate)}</span>`) : "暂无纹章"}</div>
+    ${player.destroyedFollowerCardIds?.length ? html`<h3>被破坏的随从</h3><div class="traits">${countIds(player.destroyedFollowerCardIds)}</div>` : ""}
+    ${player.artifactKindCardIds?.length ? html`<h3>创造物种类</h3><div class="traits">${countIds(player.artifactKindCardIds)}</div>` : ""}
+  </article>`;
+  }
+
+  // src/compare.js
+  function choose(step, seat, name, role, kind) {
+    const cards = step.prev[SIDES[seat]].board.filter((c) => c.name === name);
+    const unique = (xs) => xs.length === 1 ? xs[0] : null;
+    if (cards.length <= 1) return cards[0];
+    const zone = step.changes[seat].board;
+    const changed = [];
+    const next = step.frame[SIDES[seat]].board;
+    for (const [index, old] of zone.previous) {
+      if (!cards.includes(old)) continue;
+      const current = next[index];
+      if (role === "target" ? current.defense !== old.defense || current.keywords !== old.keywords : kind === "attack" ? current.attacksThisTurn > old.attacksThisTurn : kind === "act" ? current.actedThisTurn && !old.actedThisTurn : current.isEvolved !== old.isEvolved || current.isSuperEvolved !== old.isSuperEvolved) {
+        changed.push(old);
+      }
+    }
+    const left = cards.filter((c) => zone.left.includes(c));
+    return unique(changed) || unique(left) || unique(cards.filter((c) => step.desc.includes(`${name}(${c.attack}/${c.defense})`)));
+  }
+  function compareTargets(step, action) {
+    const { prev, seat } = step;
+    if (!prev || seat == null || !action.source) return {};
+    const fromHand = action.kind === "play";
+    const source = fromHand ? step.changes[seat].hand.left.find((c) => c.name === action.source) : choose(step, seat, action.source, "source", action.kind);
+    const target = action.target && !action.leader ? choose(step, 1 - seat, action.target, "target", action.kind) : null;
+    return { source, target, leader: action.leader ? 1 - seat : null };
+  }
+  function drawAttack(table) {
+    table.querySelector(".attack-path")?.remove();
+    if (!table.classList.contains("before")) return;
+    const from = table.querySelector(".on-field.focus-source");
+    const to = table.querySelector(".on-field.focus-target, .player.focus-target .life");
+    if (!from || !to) return;
+    const bounds = table.getBoundingClientRect();
+    const rect = (el) => {
+      const b2 = el.getBoundingClientRect();
+      return { x: b2.x - bounds.x + b2.width / 2, y: b2.y - bounds.y + b2.height / 2, h: b2.height };
+    };
+    const a = rect(from), b = rect(to);
+    const direction = Math.sign(b.y - a.y);
+    const y1 = a.y + direction * a.h * 0.47;
+    const y2 = b.y - direction * b.h * 0.46;
+    const mid = (y1 + y2) / 2;
+    let path = `M ${a.x} ${y1} C ${a.x} ${mid}, ${b.x} ${mid}, ${b.x} ${y2}`;
+    let arrow = `translate(${b.x} ${y2}) scale(1 ${-direction})`;
+    if (to.classList.contains("life")) {
+      const plate = to.closest(".player").getBoundingClientRect();
+      const edge = plate.right - bounds.left + 5;
+      const x = to.getBoundingClientRect().right - bounds.left - 5;
+      const center = bounds.height / 2;
+      const sign = Math.sign(edge - a.x);
+      const r = Math.min(14, Math.abs(edge - a.x) / 3, Math.abs(y1 - center) / 2);
+      path = `M ${a.x} ${y1} Q ${a.x} ${center} ${a.x + sign * r} ${center}
+      H ${edge - sign * r} Q ${edge} ${center} ${edge} ${center + direction * r}
+      V ${b.y - direction * r} Q ${edge} ${b.y} ${edge - r} ${b.y} H ${x}`;
+      arrow = `translate(${x} ${b.y}) rotate(-90)`;
+    }
+    table.insertAdjacentHTML("beforeend", html`<svg class="attack-path" aria-hidden="true">
+    <path d="${path}" stroke="#101820" stroke-width="6" fill="none"/>
+    <path d="${path}" stroke="#ffd689" stroke-width="3" fill="none"/>
+    <circle cx="${a.x}" cy="${y1}" r="4" fill="#ffd689"/>
+    <path d="M -8 5 L 0 -8 L 8 5 Z" transform="${arrow}" fill="#ffd689" stroke="#101820"/>
+  </svg>`);
+  }
+
+  // src/viewer.js
+  var compact = "(max-width: 1050px), (max-height: 575px)";
+  var keys = {
+    " ": "play",
+    ArrowLeft: "prev",
+    ArrowRight: "next",
+    ArrowUp: "back",
+    ArrowDown: "forward",
+    Home: "start",
+    End: "end",
+    f: "flip",
+    h: "hands",
+    b: "compare",
+    l: "log",
+    "?": "help",
+    Escape: "original"
+  };
+  var Viewer = class {
+    constructor(root, replay, seq, signal, onClose, onRefresh) {
+      this.root = root;
+      this.replay = replay;
+      this.onClose = onClose;
+      this.onRefresh = onRefresh;
+      this.signal = signal;
+      this.index = replay.atSeq(seq);
+      this.speed = 1;
+      this.catalog = /* @__PURE__ */ new Map();
+      this.failedImages = /* @__PURE__ */ new Set();
+      this.translate = String;
+      this.hidden = !replay.game.handsRevealed;
+      this.flipped = false;
+      this.comparing = false;
+      this.preload = /* @__PURE__ */ new Map();
+      this.playing = false;
+      this.$ = (selector) => root.querySelector(selector);
+      this.btn = (id) => this.$(`[data-do="${id}"]`);
+      this.narrow = matchMedia(compact);
+      root.innerHTML = controls(replay);
+      root.className = "viewer";
+      root.classList.toggle("with-log", !this.narrow.matches);
+      this.log = this.$(".log");
+      this.table = this.$(".table");
+      this.dialog = this.$("dialog");
+      this.peek = this.$(".peek");
+      this.track = this.$(".track");
+      this.slider = this.$(".track input");
+      if (this.$(".speed select")) this.$(".speed select").value = "1";
+      this.bind();
+      this.updateHandButton();
+      this.updateLogButton();
+      this.renderHistory();
+      this.render();
+      this.loadCards();
+    }
+    bind() {
+      const bind = (el, type, fn, capture = false) => el?.addEventListener(type, fn, { capture, signal: this.signal });
+      bind(this.root, "click", (e) => this.click(e));
+      bind(this.root, "load", (e) => {
+        if (e.target.tagName === "IMG") e.target.parentElement?.classList.add("loaded");
+      }, true);
+      bind(this.root, "error", (e) => {
+        const img = e.target;
+        if (img.tagName !== "IMG") return;
+        const meta = this.catalog.get(+img.dataset.id);
+        if (meta?.evo && imageUrl(meta, true) === img.src && imageUrl(meta, false) !== img.src) {
+          meta.evo = null;
+          if (meta.image) img.src = imageUrl(meta, false);
+          else img.hidden = true;
+        } else {
+          if (meta) meta.image = null;
+          img.hidden = true;
+        }
+        this.failedImages.add(img.dataset.id);
+        this.updateStatus();
+      }, true);
+      bind(this.slider, "input", () => this.seek(+this.slider.value));
+      bind(this.slider, "pointermove", (e) => {
+        if (e.pointerType === "touch") return;
+        const box = this.slider.getBoundingClientRect();
+        const ratio = clamp((e.clientX - box.left) / box.width, 0, 1);
+        const index = Math.round(ratio * this.replay.last);
+        const step = this.replay.steps[index];
+        const tip = this.$(".seek-tip");
+        tip.textContent = `${this.replay.turns[step.turn].label}   ·   第 ${index} 步`;
+        tip.style.left = `clamp(88px, ${ratio * 100}%, 100% - 88px)`;
+        tip.hidden = false;
+      });
+      bind(this.slider, "pointerleave", () => {
+        this.$(".seek-tip").hidden = true;
+      });
+      bind(this.$(".jump select"), "change", (e) => {
+        this.seek(+e.target.value);
+        e.target.blur();
+      });
+      bind(this.$(".speed select"), "change", (e) => {
+        this.speed = +e.target.value;
+        this.schedule();
+        e.target.blur();
+      });
+      bind(this.narrow, "change", () => this.toggleLog(!this.narrow.matches));
+      bind(this.dialog, "cancel", (e) => {
+        e.preventDefault();
+        this.dismiss();
+      });
+      bind(document, "keydown", (e) => this.key(e), true);
+      bind(document, "visibilitychange", () => {
+        if (document.hidden) this.pause();
+      });
+      bind(this.table, "pointerover", (e) => {
+        if (e.pointerType !== "mouse" || this.dialog.open || this.playing) return;
+        const button = e.target.closest("[data-show]");
+        if (!button || button.contains(e.relatedTarget)) return;
+        this.hidePeek();
+        this.hoverTimer = setTimeout(() => {
+          if (!button.isConnected || this.root.hidden || this.dialog.open || this.playing) return;
+          this.peek.innerHTML = cardDetail(this, button.dataset.show);
+          this.peek.classList.toggle("left", button.getBoundingClientRect().left > window.innerWidth * 0.57);
+          this.peek.hidden = false;
+        }, 260);
+      });
+      bind(this.table, "pointerout", (e) => {
+        const button = e.target.closest("[data-show]");
+        if (button && !button.contains(e.relatedTarget)) this.hidePeek();
+      });
+      const observer = new ResizeObserver(() => this.drawComparison());
+      observer.observe(this.table);
+      this.signal.addEventListener("abort", () => {
+        observer.disconnect();
+        this.preload.clear();
+        clearTimeout(this.timer);
+        clearTimeout(this.toastTimer);
+        clearTimeout(this.cardsTimer);
+        this.hidePeek();
+        this.cardRequest?.abort();
+        this.dialog.close();
+      }, { once: true });
+    }
+    loadCards(force = false) {
+      this.cardRequest?.abort();
+      this.cardRequest = new AbortController();
+      this.loading = true;
+      this.failedImages.clear();
+      this.updateStatus();
+      loadCatalog(this.replay, this.catalog, (done) => {
+        this.loading = !done;
+        clearTimeout(this.cardsTimer);
+        const refresh = () => {
+          this.translate = translator(this.replay.names, this.catalog);
+          this.updateStatus();
+          this.renderHistory();
+          this.render();
+          if (this.dialog.open) {
+            if (this.showingCard) this.$(".modal-body").innerHTML = cardDetail(this, this.showingCard);
+            if (this.showingPlayer != null) this.$(".modal-body").innerHTML = playerDetail(this, this.showingPlayer);
+          }
+        };
+        if (done) refresh();
+        else this.cardsTimer = setTimeout(refresh, 180);
+      }, this.cardRequest.signal, force);
+    }
+    updateStatus() {
+      const button = this.$(".status");
+      const missing = new Set(this.failedImages);
+      for (const id of this.replay.names.values()) if (!this.catalog.get(id)?.image) missing.add(String(id));
+      button.hidden = !this.loading && !missing.size;
+      button.disabled = this.loading;
+      button.title = this.loading ? "正在加载官方简中卡牌索引" : "部分卡图未能加载，点击重试";
+      button.textContent = this.loading ? "加载卡图…" : missing.size ? `${missing.size} 张缺图 · 重试` : "";
+    }
+    // Keep only the first two new images about to appear in the replay warm.
+    // Avoid queuing every card on the site or sending requests for hidden hands.
+    warmNext() {
+      if (navigator.connection?.saveData || this.root.hidden) return;
+      const shown = new Set([...this.table.querySelectorAll("img")].map((img) => img.src));
+      const upcoming = /* @__PURE__ */ new Map();
+      for (const step of this.replay.steps.slice(this.index + 1, this.index + 6)) {
+        for (const side of SIDES) {
+          const cards = step.frame[side].board.concat(this.hidden ? [] : step.frame[side + "Hand"]);
+          for (const card of cards) {
+            const src = imageUrl(this.catalog.get(card.cardId), card.isEvolved || card.isSuperEvolved);
+            if (!src || shown.has(src) || upcoming.has(src) || upcoming.size >= 2) continue;
+            const img = this.preload.get(src) || new Image();
+            if (!img.src) {
+              img.referrerPolicy = "no-referrer";
+              img.fetchPriority = "low";
+              img.src = src;
+            }
+            upcoming.set(src, img);
+          }
+        }
+      }
+      this.preload = upcoming;
+    }
+    drawComparison() {
+      if (this.comparing && this.action?.kind === "attack" && !this.root.hidden) drawAttack(this.table);
+    }
+    renderHistory() {
+      this.log.innerHTML = history(this);
+      this.currentEntry = null;
+      if (!this.replay.hasHistory) this.log.scrollTop = this.log.scrollHeight;
+    }
+    render() {
+      const { steps, last, turns, hasHistory } = this.replay;
+      const step = this.step = steps[this.index];
+      this.action = describe(step, this.translate);
+      this.hidePeek();
+      this.displayFrame = this.comparing ? step.prev : step.frame;
+      this.targets = this.comparing ? compareTargets(step, this.action) : {};
+      this.table.classList.toggle("opening", Boolean(opening(this.displayFrame)));
+      this.table.classList.toggle("before", this.comparing);
+      const arrow = this.comparing && this.action.kind === "attack" && this.targets.source && (this.targets.target || this.targets.leader != null);
+      this.table.classList.toggle("aim", Boolean(arrow));
+      this.table.innerHTML = battle(this);
+      this.table.dataset.frame = this.displayFrame.seq ?? this.index;
+      this.drawComparison();
+      this.warmNext();
+      this.slider.value = this.index;
+      this.slider.setAttribute("aria-valuetext", `${turns[step.turn].label}，${this.action.text}`);
+      this.$(".progress").style.width = `${last ? this.index * 100 / last : 0}%`;
+      this.$(".step").innerHTML = hasHistory ? html`<b>${this.index}</b> / ${last}` : html`第 ${step.frame.seq ?? 0} 步`;
+      this.$(".jump select").value = turns[this.comparing ? steps[this.index - 1].turn : step.turn].index;
+      if (last) {
+        const compare = this.btn("compare");
+        compare.disabled = !step.prev;
+        compare.setAttribute("aria-pressed", String(this.comparing));
+        compare.title = this.comparing ? "返回操作结果 (B)" : "查看操作前的场面 (B)";
+        compare.setAttribute("aria-label", compare.title);
+        compare.querySelector("span").textContent = this.comparing ? "看结果" : "操作前";
+        for (const id of ["start", "prev", "back"]) this.btn(id).disabled = this.index === 0;
+        for (const id of ["next", "end", "forward"]) this.btn(id).disabled = this.index === last;
+        if (this.index === last) this.playing = false;
+        this.playButton();
+      }
+      this.currentEntry?.removeAttribute("aria-current");
+      this.currentEntry = this.$(`[data-step="${this.index}"]`);
+      this.currentEntry?.setAttribute("aria-current", "step");
+      this.scrollLog();
+    }
+    scrollLog() {
+      if (!this.currentEntry || !this.root.classList.contains("with-log")) return;
+      const box = this.currentEntry.getBoundingClientRect(), viewport = this.log.getBoundingClientRect();
+      if (box.top < viewport.top + 24 || box.bottom > viewport.bottom - 25) {
+        this.log.scrollTop += box.top - viewport.top - this.log.clientHeight * 0.38;
+      }
+    }
+    seek(index, automatic = false) {
+      if (!automatic) this.pause();
+      this.comparing = false;
+      this.index = clamp(index, 0, this.replay.last);
+      this.render();
+    }
+    playButton() {
+      const btn = this.btn("play");
+      if (!btn) return;
+      const end = this.index === this.replay.last;
+      const label = this.playing ? "暂停" : end ? "从头播放" : "播放";
+      btn.innerHTML = icon(this.playing ? "pause" : end ? "again" : "play", 21);
+      btn.title = label + " (空格)";
+      btn.setAttribute("aria-label", btn.title);
+    }
+    schedule() {
+      clearTimeout(this.timer);
+      if (!this.playing) return;
+      this.timer = setTimeout(() => {
+        this.seek(this.index + 1, true);
+        this.schedule();
+      }, 1600 / this.speed);
+    }
+    pause() {
+      clearTimeout(this.timer);
+      this.playing = false;
+      this.playButton();
+    }
+    togglePlay() {
+      if (!this.replay.last) return;
+      if (this.playing) return this.pause();
+      if (this.comparing) this.seek(this.index);
+      else if (this.index === this.replay.last) this.seek(0);
+      this.hidePeek();
+      this.playing = true;
+      this.playButton();
+      this.schedule();
+    }
+    updateHandButton() {
+      const button = this.btn("hands");
+      button.disabled = !this.replay.game.handsRevealed;
+      button.title = button.disabled ? "对局未公开手牌" : (this.hidden ? "显示手牌" : "隐藏手牌") + " (H)";
+      button.setAttribute("aria-label", button.title);
+      button.setAttribute("aria-pressed", String(!this.hidden));
+      button.innerHTML = html`${icon(this.hidden ? "blind" : "eye")}<span>手牌</span>`;
+    }
+    updateLogButton() {
+      this.btn("log").setAttribute("aria-pressed", String(this.root.classList.contains("with-log")));
+    }
+    toggleLog(show = !this.root.classList.contains("with-log")) {
+      this.root.classList.toggle("with-log", show);
+      this.updateLogButton();
+      if (show) this.scrollLog();
+    }
+    hidePeek() {
+      clearTimeout(this.hoverTimer);
+      this.peek.hidden = true;
+    }
+    modal(title, content) {
+      this.pause();
+      this.hidePeek();
+      this.$("#modal-heading").textContent = title;
+      this.$(".modal-body").innerHTML = content;
+      this.dialog.showModal();
+      this.$(".modal-body").scrollTop = 0;
+    }
+    dismiss() {
+      this.showingCard = null;
+      this.showingPlayer = null;
+      this.dialog.close();
+    }
+    notice(message) {
+      const toast = this.$(".toast");
+      clearTimeout(this.toastTimer);
+      toast.textContent = message;
+      toast.hidden = false;
+      this.toastTimer = setTimeout(() => {
+        toast.hidden = true;
+      }, 2200);
+    }
+    async share() {
+      const url = stepUrl(location.href, this.step.logSeq);
+      try {
+        await navigator.clipboard.writeText(url);
+        this.notice("已复制当前步骤链接");
+      } catch {
+        if (this.signal.aborted || this.root.hidden) return;
+        this.modal("复制回放链接", html`<input class="link-box" type="text" readonly value="${url}">`);
+        this.$(".link-box").select();
+      }
+    }
+    click(event) {
+      if (event.target === this.dialog) {
+        const b = this.dialog.getBoundingClientRect();
+        if (event.clientX < b.left || event.clientX > b.right || event.clientY < b.top || event.clientY > b.bottom) this.dismiss();
+        return;
+      }
+      const btn = event.target.closest("button");
+      if (!btn || btn.disabled) return;
+      const data = btn.dataset;
+      if (data.step != null) {
+        this.seek(+data.step);
+        if (this.narrow.matches) this.toggleLog(false);
+      } else if (data.show) {
+        this.showingCard = data.show;
+        this.modal("卡牌详情", cardDetail(this, data.show));
+      } else if (data.player != null) {
+        this.showingPlayer = +data.player;
+        this.modal("玩家详情", playerDetail(this, +data.player));
+      } else {
+        this.command(data.do);
+      }
+    }
+    key(event) {
+      if (this.root.hidden || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || this.dialog.open || event.isComposing) return;
+      const target = event.composedPath()[0];
+      if (target?.tagName === "SELECT" || target?.isContentEditable) return;
+      const action = keys[event.key.length === 1 ? event.key.toLowerCase() : event.key];
+      if (!action) return;
+      if (event.key === "Escape" && this.narrow.matches && this.root.classList.contains("with-log")) {
+        this.toggleLog(false);
+      } else if (!event.repeat || action === "prev" || action === "next") {
+        this.command(action);
+      }
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    command(action) {
+      switch (action) {
+        case "prev":
+          this.seek(this.index - 1);
+          break;
+        case "next":
+          this.seek(this.index + 1);
+          break;
+        case "start":
+          this.seek(0);
+          break;
+        case "end":
+          this.seek(this.replay.last);
+          break;
+        case "back":
+          this.seek(turnJump(this.replay, this.index, -1));
+          break;
+        case "forward":
+          this.seek(turnJump(this.replay, this.index, 1));
+          break;
+        case "play":
+          this.togglePlay();
+          break;
+        case "original":
+          this.pause();
+          this.hidePeek();
+          this.onClose();
+          break;
+        case "log":
+          this.toggleLog();
+          break;
+        case "compare":
+          if (!this.step.prev) break;
+          this.pause();
+          this.comparing = !this.comparing;
+          this.render();
+          break;
+        case "flip":
+          this.flipped = !this.flipped;
+          this.render();
+          break;
+        case "hands":
+          if (!this.replay.game.handsRevealed) break;
+          this.hidden = !this.hidden;
+          this.updateHandButton();
+          this.renderHistory();
+          this.render();
+          break;
+        case "share":
+          this.share();
+          break;
+        case "reload":
+          this.pause();
+          this.onRefresh();
+          break;
+        case "retry-cards":
+          this.dismiss();
+          this.loadCards(true);
+          break;
+        case "help":
+          this.modal("回放操作", help);
+          break;
+        case "close":
+          this.dismiss();
+          break;
+      }
+    }
+  };
+
+  // src/main.js
+  var mountId = "svwb-arena-replay";
+  var mounted = null;
+  var lastUrl;
+  function mount({ id, seq }) {
+    const host = document.createElement("div");
+    host.id = mountId;
+    const shadow = host.attachShadow({ mode: "open" });
+    const style = document.createElement("style");
+    style.textContent = style_default;
+    const root = document.createElement("section");
+    root.tabIndex = -1;
+    root.setAttribute("aria-label", "SV AiRENA 可视化回放");
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "launch";
+    open.innerHTML = html`${icon("logo", 20)} 可视化回放`;
+    const site = document.getElementById("root");
+    const wasInert = site?.inert;
+    const overflow = document.documentElement.style.overflow;
+    shadow.append(style, root, open);
+    document.body.append(host);
+    let viewer, session, timeout;
+    function visible(show) {
+      root.hidden = !show;
+      open.hidden = show;
+      document.documentElement.style.overflow = show ? "hidden" : overflow;
+      if (site) site.inert = show || wasInert;
+      if (show) {
+        root.focus({ preventScroll: true });
+        viewer?.scrollLog();
+      }
+    }
+    function nativeSlider() {
+      if (!site || !viewer?.replay.last) return null;
+      const ranges = site.querySelectorAll(`input[type="range"][min="0"][max="${viewer.replay.last}"][step="1"]`);
+      return ranges.length === 1 ? ranges[0] : null;
+    }
+    let nativePosition = null;
+    function showOriginal() {
+      visible(false);
+      nativePosition = null;
+      const slider = nativeSlider();
+      if (!slider) return;
+      const index = viewer.index - Number(viewer.comparing);
+      if (slider.valueAsNumber !== index) {
+        slider.valueAsNumber = index;
+        slider.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      nativePosition = index;
+    }
+    function boot(message = "") {
+      root.className = "boot";
+      root.innerHTML = html`<div class="boot-panel">
+      ${brand}
+      ${message ? html`<p>${message}</p><button type="button" class="retry">重新读取</button>` : html`<p><i class="spinner"></i> 正在读取回放…</p>`}
+      <button type="button" class="exit">查看原版页面</button>
+    </div>`;
+      root.querySelector(".exit").onclick = () => visible(false);
+      const retry = root.querySelector(".retry");
+      if (retry) retry.onclick = load;
+    }
+    async function load() {
+      session?.abort();
+      session = new AbortController();
+      const { signal } = session;
+      clearTimeout(timeout);
+      const connection = new AbortController();
+      signal.addEventListener("abort", () => connection.abort(), { once: true });
+      timeout = setTimeout(() => connection.abort(), 18e3);
+      viewer = null;
+      boot();
+      try {
+        const game = await fetchGame(id, connection.signal);
+        if (signal.aborted) return;
+        const replay = makeReplay(game);
+        viewer = new Viewer(root, replay, seq, signal, showOriginal, load);
+      } catch (error) {
+        if (signal.aborted) return;
+        session.abort();
+        boot(connection.signal.aborted && error.name === "AbortError" ? "连接超时，请检查网络后重试。" : error instanceof TypeError ? "无法读取观战数据，请检查网络或查看原版页面。" : error.message);
+        console.warn("[SV Replay]", error);
+      } finally {
+        if (session.signal === signal) clearTimeout(timeout);
+      }
+    }
+    open.onclick = () => {
+      const slider = nativeSlider();
+      visible(true);
+      if (slider && nativePosition != null && slider.valueAsNumber !== nativePosition) {
+        viewer.seek(slider.valueAsNumber);
+      }
+    };
+    visible(true);
+    load();
+    return () => {
+      clearTimeout(timeout);
+      session.abort();
+      if (!root.hidden) visible(false);
+      host.remove();
+    };
+  }
+  function syncRoute() {
+    if (location.href === lastUrl) return;
+    const old = lastUrl ? route(lastUrl) : null;
+    lastUrl = location.href;
+    const target = route(lastUrl);
+    if (old && old.id === target?.id && old.seq === target.seq) return;
+    mounted?.();
+    mounted = null;
+    if (target && !document.getElementById(mountId)) mounted = mount(target);
+  }
+  if (window.top === window.self) {
+    syncRoute();
+    window.addEventListener("popstate", syncRoute);
+    window.addEventListener("pageshow", syncRoute);
+    if (window.navigation) window.navigation.addEventListener("currententrychange", syncRoute);
+    else window.setInterval(syncRoute, 750);
+  }
+})();
