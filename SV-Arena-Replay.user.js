@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SV AiRENA · 可视化对局回放
 // @namespace    https://sv-ai-arena.dev/userscripts/svwb-replay
-// @version      1.2.0
+// @version      1.3.0
 // @description  用官方简中卡图呈现双方场面、手牌和行动记录，支持移牌过渡、攻击与效果箭头、逐步回放和切回原版。
 // @match        https://sv-ai-arena.dev/*
 // @run-at       document-end
@@ -833,9 +833,9 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
 .table .piece.focus-source, .table .source-art.focus-source {
   border-color: var(--gold); box-shadow: 0 0 0 2px #ffd98570, 0 0 16px #ffd98542;
 }
-.attack-target { --target: #ff8791; }
-.effect-target { --target: #66e7fc; }
-.random-target { --target: #d9aaff; }
+.attack-target, .mark-attack { --target: #ff8791; }
+.effect-target, .mark-effect { --target: #66e7fc; }
+.random-target, .mark-random { --target: #d9aaff; }
 .table :is(.piece,.player).focus-target {
   border-color: var(--target); outline: 1px solid var(--target); outline-offset: 1px;
 }
@@ -891,16 +891,99 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
 .peek .official { display: none; }
 
 .motion-exit {
+  text-align: center; container-type: size; color: white;
   position: absolute; z-index: 3; pointer-events: none;
   border-radius: 9px; border: 1px solid #ccdbe580;
   background: #1e3345; box-shadow: 0 8px 20px #030b1466;
 }
 
+.motion-exit .atk, .motion-exit .def { font-size: clamp(10px, 13.5cqw, 26px); }
+.motion-exit .card-name { font-size: clamp(9px, 10cqw, 16px); }
+.motion-exit .keywords { font-size: clamp(9px, 9cqw, 14px); }
+.motion-exit .evo-tag, .motion-exit .used, .motion-exit .amulet-tag { font-size: clamp(8px, 8cqw, 12px); }
+.was-hand .piece-info { bottom: 5%; }
+.was-hand .card-name {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  white-space: normal; font-size: clamp(9px, 16cqw, 14px); text-wrap: balance;
+}
 .motion-exit.anonymous-back {
   border: 2px solid #e8cb8a;
   background: repeating-linear-gradient(45deg, #688ba522 0 2px, transparent 2px 7px),
     radial-gradient(ellipse at center, #55789a 0 20%, #ceb98c 21% 24%, #233954 27% 100%);
   box-shadow: inset 0 0 0 3px #101d31, 0 5px 15px #030b1466;
+}
+
+/* Feedback lives inside the replay table and cannot capture clicks. */
+.motion-fx, .fracture { pointer-events: none; }
+.life, .life b, .life > span[data-prior], .piece-info .keywords, .piece-info .boost, .pile-count { position: relative; }
+[data-prior]::after {
+  content: attr(data-prior); position: absolute; inset: 0; display: grid; place-items: center;
+  visibility: var(--prior, hidden); color: white; white-space: nowrap; overflow: hidden;
+  text-shadow: 0 1px 3px #02070c;
+}
+.life [data-prior]::after, .pile-count[data-prior]::after { inset: 0 -6px; overflow: visible; }
+.keywords[data-prior]::after { color: #fae1a1; }
+.limit-change { color: #dcb5ff; }
+.flash.limit-light { --light: #c28ef1aa; }
+.motion-fx.mark {
+  position: absolute; inset: -2px; border-radius: inherit; border: 2px solid var(--target);
+  box-shadow: inset 0 0 14px var(--target), 0 0 11px var(--target);
+}
+.flash, .fracture {
+  position: absolute; inset: 0; border-radius: inherit;
+  background: radial-gradient(ellipse at center, transparent 10%, var(--light));
+  box-shadow: inset 0 0 14px var(--light), 0 0 16px var(--light);
+}
+.flash.hit { --light: #ff334bbe; }
+.flash.heal { --light: #46f89aac; }
+.flash.stack { --light: #ffcf56c9; }
+.flash.barrier {
+  --light: #54d8ffbc; inset: -3%; border: 2px solid #bdffff;
+  background: repeating-linear-gradient(118deg, #a2edff18 0 6px, #a2edff87 7px 8px);
+}
+.flash.gold-light { --light: #ffdc63; }
+.flash.super-light { --light: #dea1ff; }
+.fracture {
+  --light: #ff8542;
+  background: linear-gradient(109deg, transparent 47%, #f90 48%, white 49%, transparent 50%),
+    linear-gradient(28deg, transparent 48%, white 49%, #ff8a39 50%, transparent 51%);
+}
+.motion-fx.floating {
+  position: absolute; top: 40%; left: 50%; z-index: 3;
+  display: block; font-weight: 850; font-size: clamp(16px, min(3.8cqw, 18cqh), 35px);
+  line-height: 1.1; letter-spacing: -.04em;
+  text-shadow: 0 2px 2px #0a0b13, 0 0 5px #060a14, 0 0 9px currentColor;
+}
+.life > .floating { left: 4%; top: 60%; font-size: 13px; }
+.motion-fx.floating.hit { color: #ff8991; }
+.motion-fx.floating.heal { color: #72ffbb; }
+.motion-strip {
+  position: absolute; inset: 50% 0 auto; transform: translateY(-50%); z-index: 6;
+  height: var(--ribbon); overflow: hidden; display: flex; align-items: center;
+  justify-content: safe center; padding: 0 10px; gap: 12px;
+  color: #f2f8ff; background: linear-gradient(90deg, transparent, #101b2bfa 18% 82%, transparent);
+  font-size: clamp(12px, 1.2vw, 17px); line-height: 1.22; font-weight: 600;
+}
+.stage-label { color: #ffe19a; letter-spacing: .14em; flex: none; }
+.stage-text {
+  display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  text-align: center; overflow-wrap: anywhere;
+}
+.motion-strip .change {
+  display: flex; flex: none; align-items: baseline; gap: 8px; white-space: nowrap;
+  padding: 3px 9px; border: 1px solid rgba(var(--tint),.45); border-radius: 6px;
+  background: rgba(var(--tint),.07);
+}
+.change .where { color: var(--seat); font-size: .88em; }
+.change .whose { max-width: 26vw; overflow: hidden; text-overflow: ellipsis; }
+.change .what { color: #fff1c9; }
+.motion-strip.compact { font-size: 12px; gap: 5px; padding: 0 4px; }
+.motion-strip.compact .change { padding: 1px 4px; gap: 4px; }
+.motion-strip.compact .whose { display: none; }
+.motion-strip.dense { font-size: 11px; flex-wrap: wrap; align-content: center; gap: 2px 5px; }
+.motion-strip.dense .change { padding: 0 3px; border: none; }
+@media (max-height: 540px) {
+  .motion-strip { font-size: 11px; line-height: 1.1; }
 }
 `;
 
@@ -1015,11 +1098,11 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
   }
   function matches(card, ref, catalog) {
     if (card.name !== ref.name) return false;
-    if (ref.cost != null && ref.cost !== card.cost) return false;
-    if (ref.countdown != null && ref.countdown !== card.countdown) return false;
+    if (ref.cost != null && card.cost != null && ref.cost !== card.cost) return false;
+    if (ref.countdown != null && (card.type === "follower" || card.countdown != null && ref.countdown !== card.countdown)) return false;
     if (ref.attack == null) return true;
     if (ref.zone !== "hand" || card.attack != null) {
-      return ref.attack === card.attack && ref.defense === card.defense;
+      return card.type !== "amulet" && (card.attack == null || ref.attack === card.attack) && (card.defense == null || ref.defense === card.defense);
     }
     const meta = catalog?.get(card.cardId);
     if (!meta) return true;
@@ -1105,6 +1188,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       const target = refs.find((ref) => ref.zone === "board")?.name;
       const leader = refs.some((ref) => ref.zone === "leader");
       const cost = origin.cost == null ? "" : `（${origin.cost}费）`;
+      const discardCount = Number(raw.match(/(\d+)枚の手札を捨てる/)?.[1] || 0);
       return {
         kind,
         source,
@@ -1114,7 +1198,9 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
         refs,
         raw,
         detail,
+        discardCount,
         amulet: label === "结晶",
+        accelerate: label === "激奏",
         text: `${label} ${translate(source)}${cost}`
       };
     }
@@ -1190,9 +1276,12 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     "countdown",
     "atkMod",
     "defMod",
-    "fused"
+    "fused",
+    "maxDefense",
+    "cantAttack",
+    "playedThisTurn"
   ];
-  function diffZone(before, after, removedIds = [], forced = /* @__PURE__ */ new Set()) {
+  function diffZone(before, after, removedIds = [], forced = /* @__PURE__ */ new Set(), later) {
     const remaining = /* @__PURE__ */ new Map();
     for (const { cardId } of before) remaining.set(cardId, (remaining.get(cardId) || 0) + 1);
     for (const id of removedIds) remaining.set(id, (remaining.get(id) || 0) - 1);
@@ -1207,8 +1296,15 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     const match = (i2, j2) => {
       const a = before[i2], b = after[j2];
       if (!eligible[j2] || forced.has(a) || a.cardId !== b.cardId || a.type !== b.type) return -1;
-      const penalty = traits.reduce((cost, k) => cost + Number(a[k] !== b[k]), 0);
-      return scores[i2 + 1][j2 + 1] + 1 + traits.length * Math.min(n, m) - penalty;
+      const proof = later?.get(b);
+      const mismatch = traits.reduce((cost, k) => {
+        const value = b[k] == null && proof?.named?.[k] != null ? proof.named[k] : b[k];
+        return cost + Number(a[k] !== value);
+      }, 0);
+      const turn = b.playedThisTurn ?? proof?.playedThisTurn;
+      const conflict = a.boosts > (b.boosts ?? proof?.boosts) || a.isEvolved && (b.isEvolved ?? proof?.isEvolved) === false || later && (a.attacksThisTurn > (b.attacksThisTurn ?? proof?.attacksThisTurn) || turn != null && a.playedThisTurn != null && a.playedThisTurn !== turn);
+      const penalty = mismatch + (conflict ? traits.length : 0);
+      return scores[i2 + 1][j2 + 1] + 1 + 2 * traits.length * Math.min(n, m) - penalty;
     };
     for (let i2 = n - 1; i2 >= 0; i2--) {
       for (let j2 = m - 1; j2 >= 0; j2--) {
@@ -1233,7 +1329,63 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       arrived: after.filter((_, k) => !previous.has(k))
     };
   }
-  function diffHand(before, after, action, catalog, old, deck) {
+  function traceActions(step, action, later, catalog) {
+    const earlier = /* @__PURE__ */ new Map();
+    const { prev, frame, seat, changes } = step;
+    if (!prev || prev.turnCount !== frame.turnCount || opening(prev)) return earlier;
+    const references = [...action.refs || []];
+    if (action.origin) references.push({ ...action.origin, zone: ["play", "fuse"].includes(action.kind) ? "hand" : "board", actor: true });
+    for (const [owner, side] of SIDES.entries()) {
+      for (const zone of ["hand", "board"]) {
+        const diff = changes[owner][zone];
+        const oldRow = zone === "hand" ? prev[side + "Hand"] : prev[side].board;
+        const row = zone === "hand" ? frame[side + "Hand"] : frame[side].board;
+        const unclear = new Set([...diff.ambiguous].map((c) => c.cardId));
+        const survivors = new Map([...diff.previous].map(([j, old]) => [old, row[j]]));
+        const exact = /* @__PURE__ */ new Map();
+        for (const ref of references) {
+          if (ref.zone !== zone || owner !== (ref.enemy ? 1 - seat : seat)) continue;
+          let candidates = oldRow.filter((c) => matches(c, ref, catalog));
+          if (ref.actor && candidates.length > 1) {
+            const marked = candidates.filter((c) => {
+              const after = survivors.get(c);
+              if (!after) return false;
+              if (action.kind === "attack") return after.attacksThisTurn > c.attacksThisTurn;
+              if (["evolve", "super"].includes(action.kind)) return after.isEvolved && !c.isEvolved;
+              return false;
+            });
+            if (marked.length === 1) candidates = marked;
+          }
+          if (candidates.length === 1) exact.set(candidates[0], ref);
+        }
+        for (const old of oldRow) {
+          const card = survivors.get(old), ref = exact.get(old);
+          if (!card || unclear.has(old.cardId)) {
+            if (ref) earlier.set(old, { named: ref });
+            continue;
+          }
+          const next = later.get(card);
+          if (!ref && !next) continue;
+          const result = {
+            // A named stat line applies only to the immediately preceding
+            // snapshot. Do not forward the next log's mutable qualifiers.
+            named: ref,
+            playedThisTurn: old.playedThisTurn ?? card.playedThisTurn ?? next?.playedThisTurn,
+            isEvolved: old.isEvolved ?? card.isEvolved ?? next?.isEvolved,
+            attacksThisTurn: old.attacksThisTurn ?? card.attacksThisTurn ?? next?.attacksThisTurn,
+            boosts: old.boosts ?? card.boosts ?? next?.boosts
+          };
+          if (ref?.actor && action.kind === "attack" && old.attacksThisTurn == null && result.attacksThisTurn > 0) {
+            result.attacksThisTurn--;
+          }
+          if (ref?.actor && ["evolve", "super"].includes(action.kind) && card.isEvolved) result.isEvolved = false;
+          earlier.set(old, result);
+        }
+      }
+    }
+    return earlier;
+  }
+  function diffHand(before, after, action, catalog, old, deck, later) {
     const exits = (action?.refs || []).filter((r) => r.exit && !r.enemy);
     if (action?.kind === "play") exits.unshift(action.origin);
     const ids = [], forced = /* @__PURE__ */ new Set();
@@ -1243,7 +1395,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       ids.push(options[0].cardId);
       if (options.length === 1) forced.add(options[0]);
     }
-    const diff = diffZone(before, after, ids, forced);
+    const diff = diffZone(before, after, ids, forced, later);
     if (action?.kind === "swap" && action.count != null) {
       diff.unconfirmed = /* @__PURE__ */ new Set();
       for (const card of diff.arrived) {
@@ -1252,7 +1404,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       }
       diff.anonymous = Math.max(0, action.count - diff.arrived.length + diff.unconfirmed.size / 2);
     }
-    if (action?.kind !== "play" || action.amulet) return diff;
+    if (action?.kind !== "play" || action.amulet || action.accelerate) return diff;
     const skill = catalog?.get(ids[0])?.skill || "";
     const redraw = skill.match(/【入场曲】使自己的所有手牌返回牌组。抽取(\d+)张卡牌/);
     if (redraw && after.length === Number(redraw[1]) && deck === before.length - 1 - after.length) {
@@ -1262,17 +1414,35 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     if (insert && (!insert[2] || old.maxPp >= 7) && diff.arrived.length === Number(insert[3]) && deck === Number(insert[1]) - Number(insert[3])) diff.inserted = Number(insert[1]);
     return diff;
   }
-  function getChanges(frame, prev, side, action, catalog) {
+  function expiredAmulets(old, player, destroyed, action, hand, catalog) {
+    const expired = /* @__PURE__ */ new Set();
+    for (const id of new Set(destroyed)) {
+      const copies = old.board.filter((c) => c.cardId === id && c.countdown > 0);
+      if (copies.length < 2) continue;
+      if (player.turnCount === old.turnCount) {
+        const spell = action?.kind === "play" && !action.amulet && (action.accelerate || hand.left.some((c) => c.name === action.source && c.type === "spell"));
+        if (!spell || !catalog?.get(id)?.skill?.includes("自己使用法术时，本护符的倒计数-1。")) continue;
+      }
+      const remaining = copies.filter((c) => c.countdown > 1);
+      const actual = player.board.filter((c) => c.cardId === id);
+      if (actual.length !== remaining.length || destroyed.filter((x) => x === id).length !== copies.length - remaining.length || remaining.some((c, i) => c.countdown - 1 !== actual[i].countdown)) continue;
+      for (const c of copies) if (c.countdown === 1) expired.add(c);
+    }
+    return expired;
+  }
+  function getChanges(frame, prev, side, action, catalog, later) {
     const p = frame[side], old = prev?.[side] || p;
     const cards = frame[side + "Hand"];
     const deck = p.deckCount - old.deckCount;
-    const hand = diffHand(prev ? prev[side + "Hand"] : cards, cards, action, catalog, old, deck);
+    const hand = diffHand(prev ? prev[side + "Hand"] : cards, cards, action, catalog, old, deck, later);
     const overflow = p.handCount === 9 && old.handCount === 9 && cards.length === 9 && !hand.arrived.length && !hand.left.length && deck === -1 && p.graveyardCount - old.graveyardCount === 1;
     const destroyed = list(p.destroyedFollowerCardIds).slice(list(old.destroyedFollowerCardIds).length);
+    const expired = expiredAmulets(old, p, destroyed, action, hand, catalog);
     return {
       destroyed,
       life: p.life - old.life,
-      board: diffZone(old.board, p.board, destroyed),
+      lifeLimit: Number.isFinite(p.maxLife) && Number.isFinite(old.maxLife) ? p.maxLife - old.maxLife : 0,
+      board: diffZone(old.board, p.board, destroyed, expired, later),
       hand,
       overflow,
       deck,
@@ -1300,6 +1470,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     const turns = [];
     const faceAttacks = SIDES.map(() => /* @__PURE__ */ new Set());
     const endCounts = /* @__PURE__ */ new WeakMap();
+    const actions = [];
     const steps = frames.map((frame, i) => {
       const prev = frames[i - 1];
       const logSeq = (frame.seq ?? i) - 1;
@@ -1307,7 +1478,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       const seat = log?.seat ?? (prev ? activeSeat(prev) : null);
       const desc = frame.description || log?.description || "";
       const step = { index: i, frame, prev, seat, logSeq: logSeq >= 0 ? logSeq : null, desc, type: log?.actionType };
-      const action = describe(step);
+      actions.push(describe(step));
       const label = turnLabel(frame);
       if (!i || label !== turns.at(-1).label) turns.push({ index: i, label });
       for (const side of SIDES) {
@@ -1315,7 +1486,25 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
           if (c.name && c.cardId) names.set(c.name, c.cardId);
         }
       }
-      const changes = SIDES.map((side, i2) => getChanges(frame, prev, side, prev && seat === i2 ? action : null, catalog));
+      return { ...step, turn: turns.length - 1 };
+    });
+    let later = /* @__PURE__ */ new Map();
+    for (let i = steps.length - 1; i >= 0; i--) {
+      const step = steps[i], { frame, prev, seat } = step;
+      const sameTurn = prev && frame.turnCount === prev.turnCount && !opening(prev);
+      step.changes = SIDES.map((side, j) => getChanges(
+        frame,
+        prev,
+        side,
+        prev && seat === j ? actions[i] : null,
+        catalog,
+        sameTurn ? later : null
+      ));
+      if (game.status !== "playing") later = traceActions(step, actions[i], later, catalog);
+    }
+    for (const step of steps) {
+      const { frame, prev, seat, desc, changes } = step;
+      const action = actions[step.index];
       if (prev && SIDES[seat]) {
         const actor = prev[SIDES[seat]];
         step.hitLeaderLastTurn = faceAttacks[seat].has(actor.turnCount - 1);
@@ -1326,16 +1515,15 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
             if (endCounts.has(card)) step.endStages.set(card, endCounts.get(card) + 1);
           }
         }
-        for (const [i2, side] of SIDES.entries()) {
+        for (const [i, side] of SIDES.entries()) {
           frame[side].board.forEach((card, j) => {
-            const old = changes[i2].board.previous.get(j);
+            const old = changes[i].board.previous.get(j);
             if (!old) endCounts.set(card, 0);
             else if (endCounts.has(old)) endCounts.set(card, step.endStages?.get(old) ?? endCounts.get(old));
           });
         }
       }
-      return { ...step, turn: turns.length - 1, changes };
-    });
+    }
     return {
       game,
       steps,
@@ -1493,7 +1681,8 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
   ].map(([key, label]) => html`<li><kbd>${key}</kbd>${label}</li>`)}
   </ul>
   <p>点击卡牌查看完整卡图和能力，点击玩家状态查看纹章和被破坏的卡牌。时间轴刻度表示回合起点，记录中的 # 编号对应原站操作序号。</p>
-  <p>前进或按 B 返回结果时，卡牌会从原位置移到新位置。金色箭头表示攻击，青色表示指定目标，紫色表示随机目标。虚线表示推断。同名牌无法区分时，取最靠左的可行位置。随机效果同时标出受影响的牌，不代表命中顺序或次数。来源不明时仅高亮目标。</p>
+  <p>前进或按 B 返回结果时分段播放本步，复杂操作停留更久。按两次 B 可以重播。中间会显示能力与状态变化，位置从左数。生命飘字表示净变化，屏障消耗会亮蓝。点击中间的卡图查看本次激奏等能力。</p>
+  <p>金色箭头表示攻击，青色表示指定目标，紫色表示随机目标。虚线表示推断。同名牌会结合同回合的后续记录核对，仍无法区分时取最靠左的可行位置。随机效果同时标出受影响的牌，不代表命中顺序或次数。来源不明时仅高亮目标。</p>
   <p>换牌数量已知、牌名不明的部分用牌背补足。手牌已满且牌组和墓场计数吻合时，用匿名牌背表示推断的爆牌。</p>
   <p>虚框标记已离场或离手的卡，不计入当前数量。同名虚框的“原 2”表示操作前从左数第 2 张，按 B 可核对原位置。使用系统的“减少动态效果”设置可关闭过渡。</p>
   <p>场面数值来自 SV AiRENA。简中卡图和能力来自
@@ -1534,6 +1723,11 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       if (!c?.name || !Number.isSafeInteger(c.card_id)) return;
       const skill = ability(c.skill_text);
       const evoSkill = ability(e?.skill_text);
+      const data = payload.data;
+      const ids = data.cards?.[c.card_id]?.specific_effect_card_ids;
+      const forms = Array.isArray(ids) ? ids.map((id) => data.specific_effect_card_info?.[id]) : [];
+      const spell = forms.find((f) => f?.specific_effect_type === 3 && data.specific_effect_type_names?.[3] === "激奏");
+      const accelerate = spell && { cost: spell.cost, skill: ability(spell.skill_text), type: "spell" };
       result.push({
         id: c.card_id,
         name: c.name,
@@ -1543,6 +1737,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
         class: c.class,
         type: { 1: "follower", 2: "amulet", 3: "amulet", 4: "spell" }[c.type],
         token: Boolean(c.is_token),
+        accelerate,
         skill,
         evoSkill: evoSkill !== skill ? evoSkill : "",
         image: hash(c.card_image_hash),
@@ -1594,7 +1789,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     return null;
   }
   async function loadCatalog(replay, catalog, onChange, signal, force = false) {
-    const key = (id) => "svwb:chs:v1:" + id;
+    const key = (id) => "svwb:chs:v2:" + id;
     const ids = new Set(replay.names.values());
     const packs = new Set([...ids].map(packId).filter(Boolean));
     const add = (items) => {
@@ -1607,7 +1802,8 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     const queue = [];
     for (const id of packs) {
       const cached = cacheRead(key(id));
-      if (cached) add(cached.cards);
+      const fallback = cached || cacheRead("svwb:chs:v1:" + id);
+      if (fallback) add(fallback.cards);
       if (force || !cached || Date.now() - cached.time >= CACHE_AGE) queue.push(id);
     }
     const worker = async () => {
@@ -1760,7 +1956,8 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
   function playerPlate(view, seat) {
     const { step, replay, translate } = view;
     const side = SIDES[seat], p = view.displayFrame[side];
-    const delta = view.comparing ? 0 : step.changes[seat].life;
+    const delta2 = view.comparing ? 0 : step.changes[seat].life;
+    const limit = step.changes[seat].lifeLimit;
     const name = p.agentName || replay.game[side + "AgentName"];
     const active = activeSeat(view.displayFrame) === seat;
     const label = opening(view.displayFrame) ? "换牌中" : "行动中";
@@ -1772,9 +1969,9 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       <span class="agent" title="${name}">${name}</span>
     </span>
     <span class="vitals">
-      <span class="life ${delta < 0 ? "damaged" : ""}">
+      <span class="life ${delta2 < 0 && !limit ? "damaged" : ""}">
         ${icon("hp", 20)}<b>${p.life}</b><span>/ ${p.maxLife}</span>
-        ${delta ? html`<strong class="${delta > 0 ? "heal" : "hit"}">${signed(delta)}</strong>` : ""}
+        ${delta2 ? html`<strong class="${limit ? "limit-change" : delta2 > 0 ? "heal" : "hit"}">${signed(delta2)}</strong>` : ""}
       </span>
       <span class="bar"><i style="width:${hp}%"></i></span>
     </span>
@@ -1789,7 +1986,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     </span>
     <span class="counts">
       ${[["hand", "手牌", p.handCount], ["deck", "牌组", p.deckCount], ["grave", "墓场", p.graveyardCount]].map(
-      ([symbol, title, value]) => html`<span data-pile="${symbol}" title="${title}">${icon(symbol, 15)}<small>${title}</small>${value}</span>`
+      ([symbol, title, value]) => html`<span data-pile="${symbol}" title="${title}">${icon(symbol, 15)}<small>${title}</small><span class="pile-count">${value}</span></span>`
     )}
     </span>
     <span class="effects">
@@ -1816,7 +2013,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     const end = !view.comparing && !replay.live && step.index === replay.last && (replay.game.status === "finished" || replay.game.isAborted);
     const origin = view.targets?.origin;
     const card = origin?.before || origin?.after || { cardId: replay.names.get(action.source) };
-    const source = !(view.hidden && action.kind === "fuse") && cardMeta(view.catalog, action.amulet ? { ...card, type: "amulet" } : card);
+    const source = !(view.hidden && action.kind === "fuse") && (cardMeta(view.catalog, action.amulet ? { ...card, type: "amulet" } : card) || action.accelerate && card.cardId && { id: card.cardId, name: view.translate(action.source) });
     const desc = [view.hidden ? action.text : step.desc, action.detail].filter(Boolean).join("\n");
     const overflow = step.changes.findIndex((c) => c.overflow);
     const inferred = origin?.inferred && !(view.hidden && origin.zone === "hand") || action.kind !== "swap" && step.changes.some((c) => c.board.ambiguous.size || !view.hidden && c.hand.ambiguous.size);
@@ -1827,10 +2024,10 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       ${view.comparing && html`<strong class="before-tag">操作前</strong>`}
       ${end && html`<strong class="result">${icon("crown", 18)}${outcome(replay.game)}</strong>`}
       ${!end && step.seat != null && html`<span class="actor">${SEATS[step.seat]}</span>`}
-      ${source ? html`<button type="button" class="source-art" data-show="meta:${source.id}" aria-label="查看${source.name}">${art({}, source)}</button>` : html`<span class="cast-icon">${icon(action.kind === "play" ? "card" : action.kind)}</span>`}
+      ${source ? html`<button type="button" class="source-art" data-show="${action.accelerate ? "accelerate" : "meta"}:${source.id}" aria-label="查看${action.accelerate ? "激奏 · " : ""}${source.name}">${art({}, source)}</button>` : html`<span class="cast-icon">${icon(action.kind === "play" ? "card" : action.kind)}</span>`}
       ${note && html`<span class="inference-note">${note}</span>`}
       <span class="ribbon-text">${action.text}</span>
-      ${!view.comparing && step.changes.map((c, i) => c.life ? html`<span class="life-change ${c.life < 0 ? "hit" : "heal"}">${SEATS[i]} ${icon("hp", 12)} ${signed(c.life)}</span>` : "")}
+      ${!view.comparing && step.changes.map((c, i) => c.life ? html`<span class="life-change ${c.lifeLimit ? "limit-change" : c.life < 0 ? "hit" : "heal"}">${SEATS[i]} ${icon("hp", 12)} ${signed(c.life)}</span>` : "")}
       <span class="line"></span>
     </div>
     ${playerSide(view, flipped ? 1 : 0, false)}`;
@@ -1840,19 +2037,20 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     const side = SIDES[seat];
     const frame = view.displayFrame;
     if (zone === "hand" && view.hidden) return "";
-    const card = seat === "meta" ? { cardId: Number(zone) } : zone === "hand" ? frame[side + "Hand"][index] : frame[side]?.board[index];
+    const accelerate = seat === "accelerate";
+    const card = seat === "meta" || accelerate ? { cardId: Number(zone), name: accelerate ? view.action?.source : "" } : zone === "hand" ? frame[side + "Hand"][index] : frame[side]?.board[index];
     if (!card) return "";
     const meta = cardMeta(view.catalog, card);
     const name = displayName(card, meta);
     const state = evolved(card);
-    const skill = state && meta?.evoSkill || meta?.skill;
+    const skill = accelerate ? meta?.accelerate?.skill : state && meta?.evoSkill || meta?.skill;
     const flags = cardFlags(card);
     if (card.playedThisTurn) flags.push("本回合使用");
     if (card.attacksThisTurn) flags.push("已攻击 " + card.attacksThisTurn + " 次");
     return html`<article class="card-detail">
     <div class="full-art">${art(card, meta)}</div>
     <div class="detail-text">
-      <div class="eyebrow">${TYPE[card.type || meta?.type] || "卡牌"}${meta && meta.id !== card.cardId ? ` · 回放 #${card.cardId} · 结晶 #${meta.id}` : `${meta?.token ? " · 衍生牌" : ""} · #${card.cardId}`}</div>
+      <div class="eyebrow">${accelerate ? "激奏 · 法术" : TYPE[card.type || meta?.type] || "卡牌"}${meta && meta.id !== card.cardId ? ` · 回放 #${card.cardId} · 结晶 #${meta.id}` : `${meta?.token ? " · 衍生牌" : ""} · #${card.cardId}`}</div>
       <h2>${name}</h2>
       ${card.name && name !== card.name && html`<div class="jp">${card.name}</div>`}
       <div class="traits">
@@ -1861,9 +2059,12 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
         ${card.attack != null && html`<span>攻击 ${card.attack}</span><span>生命 ${card.defense} / ${card.maxDefense}</span>`}
         ${flags.map((flag) => html`<span>${flag}</span>`)}
       </div>
-      ${meta && html`<p class="base">原始费用 ${meta.cost}${meta.type === "follower" ? ` · 基础攻防 ${meta.atk}/${meta.life}` : ""}</p>`}
+      ${!accelerate && meta && html`<p class="base">原始费用 ${meta.cost}${meta.type === "follower" ? ` · 基础攻防 ${meta.atk}/${meta.life}` : ""}</p>`}
       ${meta?.artId && html`<p class="base">结晶形态沿用原卡图</p>`}
+      ${accelerate && html`<p class="base">${meta?.accelerate?.cost != null ? `激奏费用 ${meta.accelerate.cost} PP` : `本步 PP 净变化 ${signed(view.step.changes[view.step.seat].pp)}`}</p>`}
       ${skill && html`<p class="ability">${skill}</p>`}
+      ${accelerate && !skill && html`<p class="base">未取得可核实的激奏能力。</p>`}
+      ${!accelerate && zone === "hand" && meta?.accelerate?.skill && html`<p class="ability">【激奏 ${meta.accelerate.cost}】${meta.accelerate.skill}</p>`}
       ${meta && !meta.token && html`<a class="official" href="https://shadowverse-wb.com/chs/deck/cardslist/card/?card_id=${meta.id}"
         target="_blank" rel="noopener noreferrer">在官方卡库中查看 ${icon("link", 14)}</a>`}
       ${!meta && html`<p class="base">暂无官方简中资料，以上为回放记录。</p>`}
@@ -1935,7 +2136,8 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       zone: "hand",
       kind: m[3] ? "random" : "effect",
       count: Number(m[1] || m[2] || m[3]),
-      remove: /舍弃|消失|返回牌组/.test(line)
+      remove: /舍弃|消失|返回牌组/.test(line),
+      discard: line.includes("舍弃")
     };
   }
   function activeLines(meta, action, origin, step) {
@@ -1980,7 +2182,8 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     const artifacts = step.frame[SIDES[seat]].artifactKindCardIds;
     const newArtifact = arrivals.some((c) => artifacts?.includes(c.cardId));
     if (origin) {
-      const source = cardMeta(catalog, action.amulet ? origin.after : origin.before || origin.after);
+      const meta = cardMeta(catalog, action.amulet ? origin.after : origin.before || origin.after);
+      const source = action.accelerate ? meta?.accelerate : meta;
       if (action.raw) add(action.raw, origin);
       for (const line of activeLines(source, action, origin, step)) add(line, origin);
     }
@@ -2033,16 +2236,19 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     const source = viable[0];
     if (viable.length > 1) source.inferred = true;
     if (!fromHand) return source;
-    const fresh = step.changes[step.seat].board.arrived.filter((c) => c.name === action.source);
+    const board = step.changes[step.seat].board;
+    const fresh = action.accelerate ? [] : board.arrived.filter((c) => c.name === action.source);
+    const stacks = !action.accelerate && !fresh.length ? cards[step.seat].board.filter((p) => p.before.type === "amulet" && p.before.name === action.source && p.before.stackCount != null && p.after?.stackCount > p.before.stackCount) : [];
     const marked = fresh.filter((c) => c.playedThisTurn);
     const arrivals = marked.length ? marked : fresh;
     return {
       seat: step.seat,
       zone,
       before: source?.before,
-      after: arrivals[0],
+      after: arrivals[0] || stacks[0]?.after,
       action: true,
-      inferred: source?.inferred || arrivals.length > 1
+      stacked: !!stacks.length,
+      inferred: source?.inferred || arrivals.length > 1 || stacks.length > 1
     };
   }
   function changed({ before, after }) {
@@ -2108,18 +2314,24 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       if (!options.length) continue;
       let group = groups.find((g) => g.kind === kind && g.options.length === options.length && options.every((p, i) => g.options[i] === p));
       if (!group) {
-        group = { kind, options, sources: /* @__PURE__ */ new Map() };
+        group = { kind, options, sources: /* @__PURE__ */ new Map(), discard: rule.discard };
         groups.push(group);
-      }
+      } else if (!rule.discard) group.discard = false;
       group.sources.set(from, Math.max(count, group.sources.get(from) || 0));
     }
-    const pending = /* @__PURE__ */ new Map();
-    for (const { kind, options, sources } of groups) {
+    const pending = /* @__PURE__ */ new Map(), triggers = /* @__PURE__ */ new Set();
+    for (const { kind, options, sources, discard } of groups) {
       const capacity = [...sources.values()].reduce((n, count) => n + count, 0);
       if (options.length > capacity) continue;
       const [from] = sources.keys();
+      if (kind === "random" && [...sources.keys()].every((p) => !p.before && p.after && !p.action)) {
+        for (const p of sources.keys()) triggers.add(p.after);
+      }
+      const side = SIDES[options[0].seat];
+      const spent = discard && sources.size === 1 && options.length === capacity && step.frame[side].graveyardCount - step.prev[side].graveyardCount >= capacity && step.frame[side].banishedCount - step.prev[side].banishedCount === 0;
       for (const to of options) {
         if (links.some((link) => link.to === to)) continue;
+        if (spent && !to.after) Object.assign(to, { exit: "discard", inferred: true });
         const other = pending.get(to);
         if (sources.size > 1 || other === null || other && other.from !== from) pending.set(to, null);
         else pending.set(to, { from, to, kind, inferred: true });
@@ -2129,6 +2341,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       if (link) links.push(link);
       else highlights.push(to);
     }
+    return triggers;
   }
   function compareTargets(step, action, catalog = /* @__PURE__ */ new Map()) {
     const { prev, seat } = step;
@@ -2138,6 +2351,12 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     const origin = action.source ? findSource(step, action, cards, catalog) : void 0;
     const targets = namedTargets(action.refs || [], seat, cards, origin, catalog);
     if (origin) {
+      if (action.discardCount && !action.refs.some((r) => r.exit === "discard")) {
+        const spent = cards[seat].hand.filter((p) => !p.after && p.before !== origin.before && !targets.includes(p));
+        if (spent.length === action.discardCount) {
+          for (const p of spent) targets.push(Object.assign(p, { exit: "discard", inferred: true }));
+        }
+      }
       const kind = action.kind === "attack" ? "attack" : "effect";
       for (const to of targets) {
         const link = action.kind === "fuse" ? { from: to, to: origin, kind } : { from: origin, to, kind };
@@ -2145,13 +2364,12 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
         links.push(link);
       }
     }
-    if ((origin || step.endStages) && action.kind !== "attack") {
-      addEffects(step, action, catalog, origin, cards, links, highlights);
-    }
+    const triggers = (origin || step.endStages) && action.kind !== "attack" ? addEffects(step, action, catalog, origin, cards, links, highlights) : /* @__PURE__ */ new Set();
     return {
       origin,
       links,
       highlights,
+      triggers,
       source: origin?.before,
       target: targets.find((t) => t.zone === "board")?.before,
       leader: targets.find((t) => t.zone === "leader")?.seat
@@ -2237,15 +2455,17 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       from.classList.add("focus-source");
       const target = to.closest(".player") || to;
       target.classList.add("focus-target", link.kind + "-target");
-      routes.push({ from, to, kind: link.kind, inferred: link.inferred });
+      routes.push({ from, to, kind: link.kind, inferred: link.inferred, link });
     }
     table.classList.toggle("aim", routes.length > 0);
     if (routes.length || unresolved) {
       const caption = table.querySelector(".ribbon");
       const badges = [...new Set(routes.map((r) => r.kind))].map((kind) => {
         const inferred = routes.some((r) => r.kind === kind && r.inferred);
+        const discard = kind === "effect" && routes.filter((r) => r.kind === kind).every((r) => r.link.to.exit === "discard");
+        const label = discard ? "弃置" : labels[kind];
         const title = !inferred ? labels[kind] + "目标来自回放记录" : kind === "random" ? "由能力和场面变化推断，不表示命中顺序或次数" : "根据场面变化推断，多个副本可行时取最靠左的一张";
-        return html`<span class="link-label ${kind}-label" title="${title}">${labels[kind]}${inferred ? "·推断" : ""}</span>`;
+        return html`<span class="link-label ${kind}-label" title="${title}">${label}${inferred ? "·推断" : ""}</span>`;
       });
       if (unresolved) badges.push(html`<span class="link-label random-label" title="多个来源可能同时生效，仅高亮受影响的牌"><span>目标推断·</span>来源不明</span>`);
       caption.querySelector(".ribbon-text").insertAdjacentHTML("beforebegin", html`<span class="link-labels">${badges}</span>`);
@@ -2266,15 +2486,13 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       bottom: y + r.height
     };
   }
-  function anchor(el, bounds) {
-    const r = rect(el, bounds);
+  function anchor(el, bounds, r = rect(el, bounds), hand = Boolean(el.closest(".hand"))) {
     const side = el.closest(".side");
     if (!side) return { ...r, cast: true };
     const dir = side.classList.contains("top") ? 1 : -1;
     const plate = rect(side.querySelector(".player"), bounds);
     const field = rect(side.querySelector(".field"), bounds);
     const mobile = plate.right > field.x;
-    const hand = Boolean(el.closest(".hand"));
     const leader = el.classList.contains("life");
     let gutter = mobile ? Math.min(bounds.width - 5, plate.right + 5) : (plate.right + field.left) / 2;
     if (hand) {
@@ -2356,15 +2574,18 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     const end = toCenter(b, middle);
     return [...start, ...end.reverse()];
   }
-  function arrow({ a, b, kind, inferred }, bounds, middle) {
+  function shape(a, b, bounds, middle) {
     const points = route2(a, b, middle);
     const [x, y] = points[0], [u, v] = points.at(-1);
     const [s, t] = points.at(-2);
     const angle = Math.atan2(v - t, u - s);
     const size = clamp(Math.min(bounds.height / 570, bounds.width / 790), 0.7, 1.2);
-    const head = `translate(${u} ${v}) rotate(${angle * 180 / Math.PI}) scale(${size})`;
     points[points.length - 1] = [u - 5 * size * Math.cos(angle), v - 5 * size * Math.sin(angle)];
-    const d = rounded(points);
+    return { d: rounded(points), x, y, u, v, angle: angle * 180 / Math.PI, size };
+  }
+  function arrow({ a, b, kind, inferred }, bounds, middle) {
+    const { d, x, y, u, v, angle, size } = shape(a, b, bounds, middle);
+    const head = `translate(${u} ${v}) rotate(${angle}) scale(${size})`;
     return html`<g class="${kind}-path ${inferred ? "inferred" : ""}">
     <path class="outline" d="${d}"/><path class="beam" d="${d}"/>
     <circle cx="${x}" cy="${y}" r="${5 * size}"/>
@@ -2382,6 +2603,403 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     table.insertAdjacentHTML("beforeend", html`<svg class="arrows" aria-hidden="true">
     ${pairs.map((p) => arrow(p, bounds, middle))}
   </svg>`);
+  }
+  function stageArrows(view, before, run) {
+    const { table, routes, plan } = view;
+    if (!routes.length) return;
+    const bounds = table.getBoundingClientRect();
+    const middle = bounds.height / 2 + (table.querySelector(".ribbon.stacked") ? 11 : 0);
+    const groups = table.querySelectorAll(".arrows g");
+    const position = (el, p) => {
+      const box = !p.action && p.before && before.cards.get(p.before);
+      if (!box || plan.early.has(p.before)) return anchor(el, bounds);
+      const x = box.x - bounds.left, y = box.y - bounds.top;
+      return anchor(
+        el,
+        bounds,
+        {
+          x,
+          y,
+          w: box.w,
+          h: box.h,
+          left: x - box.w / 2,
+          right: x + box.w / 2,
+          top: y - box.h / 2,
+          bottom: y + box.h / 2
+        },
+        p.zone === "hand"
+      );
+    };
+    const shapes = routes.map(({ from, to, link }) => shape(position(from, link.from), position(to, link.to), bounds, middle));
+    groups.forEach((group, i) => {
+      const { d, x, y, u, v, angle, size } = shapes[i];
+      const beam = group.querySelector(".beam");
+      const tip = group.querySelector(".tip");
+      const paths2 = group.querySelectorAll(".beam,.outline");
+      const moving = beam.getAttribute("d") !== d;
+      if (moving) {
+        const hold = (el, style) => run(el, "aim-position", [style, style], plan.sort);
+        for (const path of paths2) hold(path, { d: `path("${d}")` });
+        hold(group.querySelector("circle"), { cx: x + "px", cy: y + "px" });
+        hold(tip, { transform: `translate(${u}px, ${v}px) rotate(${angle}deg) scale(${size})` });
+      }
+      const delay = routes[i].kind === "random" ? plan.randomAim : plan.aim;
+      if (!group.classList.contains("inferred")) {
+        const length = beam.getTotalLength();
+        for (const path of paths2) {
+          run(path, "arrow", [
+            { strokeDasharray: length, strokeDashoffset: length },
+            { strokeDasharray: length, strokeDashoffset: 0 }
+          ], 235, delay);
+        }
+      } else {
+        run(beam, "arrow", [{ strokeDashoffset: 26 }, { strokeDashoffset: 0 }], 255, delay);
+      }
+      run(group, "reveal", [{ opacity: 0 }, { opacity: 1 }], 125, delay);
+      run(tip, "tip", [{ opacity: 0 }, { opacity: 1 }], 95, delay + 120);
+      if (moving) {
+        run(group, "retarget", [
+          { opacity: 1 },
+          { opacity: 0, offset: 0.24 },
+          { opacity: 0, offset: 0.72 },
+          { opacity: 1 }
+        ], 380, plan.sort - 95, "none");
+      }
+    });
+  }
+
+  // src/timeline.js
+  function abilityText({ action, step, targets: { origin }, catalog, replay }) {
+    if (!origin || !["play", "act", "super", "evolve"].includes(action.kind)) return "";
+    const card = (action.amulet ? origin.after : origin.before || origin.after) || { cardId: replay.names.get(action.source) };
+    const meta = cardMeta(catalog, card);
+    if (action.accelerate) {
+      const spell = meta?.accelerate;
+      return spell?.skill ? `【激奏${spell.cost == null ? "" : " " + spell.cost}】${spell.skill}` : action.text;
+    }
+    if (action.detail?.includes("模式 ")) return action.detail;
+    const lines = activeLines(meta, action, origin, step).filter(Boolean);
+    return lines.join(" ") || action.detail || "";
+  }
+  var delta = (a, b) => Number.isFinite(a) && Number.isFinite(b) ? b - a : 0;
+  function cardChange(old, card, seat, zone, index) {
+    const hand = zone === "hand";
+    const power = hand ? delta(old.atkMod, card.atkMod) : delta(old.attack, card.attack);
+    const limit = hand ? delta(old.defMod, card.defMod) : delta(old.maxDefense, card.maxDefense);
+    const health = hand || limit ? 0 : delta(old.defense, card.defense);
+    const evolve = card.isEvolved && !old.isEvolved || card.isSuperEvolved && !old.isSuperEvolved;
+    const notes = [];
+    if (power && limit) notes.push(`攻防 ${signed(power)}/${signed(limit)}`);
+    else if (power) notes.push("攻击 " + signed(power));
+    else if (limit) notes.push((hand ? "生命 " : "上限 ") + signed(limit));
+    for (const [key, label] of [["cost", "费用"], ["boosts", "增幅"], ["countdown", "倒计数"], ["stackCount", "堆叠"]]) {
+      const diff = delta(old[key], card[key]);
+      if (diff) notes.push(label + " " + (key === "boosts" ? signed(diff) : `${old[key]}→${card[key]}`));
+    }
+    const from = keywords(old), to = keywords(card);
+    const barrier = from.includes("屏障") && !to.includes("屏障");
+    for (const k of from) if (!to.includes(k) && k !== "屏障") notes.push("失去" + k);
+    for (const k of to) if (!from.includes(k)) notes.push("获得" + k);
+    if (barrier) notes.push("失去屏障");
+    if (!health && !evolve && !notes.length) return;
+    return { old, card, seat, zone, index, notes, health, evolve, barrier };
+  }
+  function exitKinds(step, seat, used, handExits) {
+    const { board, destroyed, hand } = step.changes[seat];
+    const kinds = /* @__PURE__ */ new Map();
+    const side = SIDES[seat];
+    const banished = delta(step.prev[side].banishedCount, step.frame[side].banishedCount);
+    const pending = [];
+    for (const card of board.left) {
+      if (used.has(card)) continue;
+      const copies = board.left.filter((c) => c.cardId === card.cardId);
+      const count = destroyed.filter((id) => id === card.cardId).length;
+      if (count >= copies.length) kinds.set(card, "destroy");
+      else pending.push(card);
+    }
+    pending.push(...hand.left.filter((c) => !used.has(c) && !handExits.has(c)));
+    if (banished && banished === pending.length) {
+      for (const c of pending) kinds.set(c, "banish");
+    }
+    return kinds;
+  }
+  function timeline(view) {
+    const { step, action, targets, hidden } = view;
+    const states = [];
+    let events = 0;
+    for (const [seat, side] of SIDES.entries()) {
+      const changes = step.changes[seat];
+      if (changes.life) events++;
+      if (changes.lifeLimit) states.push({
+        seat,
+        zone: "leader",
+        notes: [`生命上限 ${step.prev[side].maxLife}→${step.frame[side].maxLife}`]
+      });
+      for (const zone of hidden ? ["board"] : ["board", "hand"]) {
+        const diff = changes[zone];
+        const row = zone === "board" ? step.frame[side].board : step.frame[side + "Hand"];
+        events += diff.arrived.length + diff.left.length;
+        for (const [i, old] of diff.previous) {
+          const state = cardChange(old, row[i], seat, zone, i);
+          if (state) states.push(state);
+        }
+      }
+    }
+    const skill = abilityText(view);
+    const attack = action.kind === "attack";
+    const directed = view.routes.some((r) => r.kind !== "random");
+    const randomMaterial = view.routes.some((r) => r.kind === "random" && r.link.to.exit);
+    const random = view.routes.some((r) => r.kind === "random") || targets.highlights.some((p) => !hidden || p.zone !== "hand");
+    const material = targets.links.some((l) => l.to.exit || l.from.exit) && !hidden;
+    const cast = action.kind === "play";
+    const ability2 = cast ? 390 : ["evolve", "super"].includes(action.kind) ? 400 : 40;
+    const reading = skill ? Math.min(850, 410 + skill.length * 10) : 0;
+    const aim = ability2 + reading;
+    const triggers = random ? targets.triggers || /* @__PURE__ */ new Set() : /* @__PURE__ */ new Set();
+    const early = /* @__PURE__ */ new Set();
+    if (cast && targets.origin?.after && !targets.origin.stacked && !step.changes[step.seat].board.left.length) {
+      for (const old of step.changes[step.seat].board.previous.values()) early.add(old);
+    }
+    const select = aim + (directed || randomMaterial ? 265 : 0);
+    const resolved = select + (material ? 290 : 0);
+    const discardFirst = material && !randomMaterial && /舍弃[^。]*。[^。]*随机/.test(skill);
+    const randomAim = triggers.size ? resolved + 390 : discardFirst ? resolved : aim;
+    const impact = attack ? 370 : Math.max(resolved, random ? randomAim + 265 : 0);
+    const sort = impact + 150;
+    const status = sort + 255;
+    const notes = states.filter((s) => s.notes.length);
+    const linger = notes.length ? Math.min(1180, 700 + notes.length * 90) : 0;
+    const detail = Math.min(400, 50 * (events + states.length + view.routes.length));
+    const duration = Math.max(1050, impact + 860 + detail, status + linger + 280);
+    return { skill, ability: ability2, reading, aim, randomAim, select, impact, sort, status, linger, states, duration, triggers, early };
+  }
+
+  // src/feedback.js
+  function overlay(parent, name, text = "") {
+    const el = document.createElement("span");
+    el.className = "motion-fx " + name;
+    el.setAttribute("aria-hidden", "true");
+    el.textContent = text;
+    parent.append(el);
+    return el;
+  }
+  function temporary(anim) {
+    const el = anim.effect.target;
+    anim.effect.updateTiming({ fill: "both" });
+    anim.oncancel = anim.onfinish = () => el.remove();
+  }
+  function prior(el, was, until, run) {
+    if (!el) return;
+    const visible = el.textContent.trim();
+    if (was === visible) return;
+    if (was == null || !was) {
+      run(el, "reveal-value", [{ opacity: 0 }, { opacity: 1 }], 125, until);
+      return;
+    }
+    el.dataset.prior = was;
+    const style = { "--prior": "visible", color: "transparent", textShadow: "none" };
+    run(el, "prior", [style, style], until);
+  }
+  function flash(el, kind, when, run) {
+    const effect = overlay(el, "flash " + kind);
+    temporary(run(effect, kind, [
+      { opacity: 0 },
+      { opacity: 1, offset: 0.2 },
+      { opacity: 0.4, offset: 0.5 },
+      { opacity: 0 }
+    ], 385, when));
+    if (kind === "hit") {
+      const picture = el.querySelector(".art") || el;
+      run(picture, "shake", [0, -4, 4, -3, 2, 0].map((x) => ({ translate: `${x}px` })), 280, when, "none");
+    }
+  }
+  function vitality(el, amount, when, run) {
+    const up = amount > 0;
+    flash(el, up ? "heal" : "hit", when, run);
+    const id = up ? "healing" : "damage";
+    const slot = el.querySelector("strong");
+    if (slot?.offsetWidth) {
+      run(slot, id, [
+        { opacity: 0, translate: "0 45%" },
+        { opacity: 1, translate: "0 -22%", scale: 1.3, offset: 0.3 },
+        { opacity: 1, translate: "0 -18%", scale: 1.18, offset: 0.68 },
+        { opacity: 1, translate: "0 0", scale: 1 }
+      ], 650, when);
+      return;
+    }
+    const tag = overlay(el, up ? "floating heal" : "floating hit", signed(amount).replace("-", "−"));
+    temporary(run(tag, id, [
+      { opacity: 0, translate: "-50% -50%", scale: 0.5 },
+      { opacity: 1, translate: "-50% -50%", scale: 1.14, offset: 0.16 },
+      { opacity: 1, translate: "-50% -90%", scale: 1, offset: 0.68 },
+      { opacity: 0, translate: "-50% -125%", scale: 0.88 }
+    ], 635, when));
+    prior(el.querySelector(".loss"), null, when + 510, run);
+  }
+  function evolution(el, old, when, run) {
+    const art2 = el.querySelector(".art");
+    const former = old?.querySelector(".art");
+    if (former && art2) {
+      former.classList.add("motion-fx");
+      art2.after(former);
+      temporary(run(former, "evolve-art", [{ opacity: 1 }, { opacity: 0 }], 195, when + 95));
+    }
+    run(el, "evolve", [
+      { scale: 1, zIndex: 4 },
+      { scale: 1.17, zIndex: 4, offset: 0.44 },
+      { scale: 1.08, zIndex: 4, offset: 0.65 },
+      { scale: 1, zIndex: 4 }
+    ], 530, when, "none");
+    flash(el, el.classList.contains("super") ? "super-light" : "gold-light", when + 100, run);
+    prior(el.querySelector(".evo-tag"), null, when + 190, run);
+  }
+  function strike({ targets, plan }, before, after, exits, run) {
+    const link = targets.links.find((l) => l.kind === "attack");
+    if (!link) return;
+    const { from, to } = link;
+    const actor = before.cards.get(from.before);
+    const victim = to.zone === "leader" ? after.players[to.seat].life : before.cards.get(to.before);
+    const el = after.cards.get(from.after)?.el || exits.get(from.before);
+    if (!el || !actor || !victim) return;
+    const x = victim.x - actor.x, y = victim.y - actor.y;
+    const d = Math.hypot(x, y) || 1;
+    const distance = Math.min(actor.w * 0.45, d * 0.24, 55);
+    const pose = (k, offset2) => ({
+      translate: `${k * distance * x / d}px ${k * distance * y / d}px`,
+      offset: offset2,
+      zIndex: 4,
+      easing: "ease-in-out"
+    });
+    run(el, "lunge", [pose(0, 0), pose(-0.17, 0.24), pose(1, 0.61), pose(0, 1)], 400, plan.impact - 244, "none");
+    if (!to.after && exits.has(to.before)) flash(exits.get(to.before), "hit", plan.impact, run);
+    if (!from.after && exits.has(from.before) && to.before?.attack > 0) flash(el, "hit", plan.impact, run);
+  }
+  function strip(view, run) {
+    const { plan, table } = view;
+    const ribbon = table.querySelector(".ribbon");
+    const show = (el, id, duration, delay) => {
+      const fade = [0, 0, 1, 1, 0, 0].map((opacity, i) => ({
+        opacity,
+        offset: [0, 0.08, 0.18, 0.82, 0.92, 1][i]
+      }));
+      temporary(run(el, id, fade, duration, delay));
+      const dim = [1, 0, 0, 1].map((opacity, i) => ({ opacity, offset: [0, 0.08, 0.92, 1][i] }));
+      run(ribbon, "caption", dim, duration, delay, "none");
+      const arrows = table.querySelector(".arrows");
+      if (arrows && id === "status") run(arrows, "line-dim", dim, duration, delay, "none");
+    };
+    if (plan.skill) {
+      const skill = overlay(table, "motion-strip skill");
+      overlay(skill, "stage-label", view.action.accelerate || view.action.detail?.includes("模式 ") ? "发动" : "能力");
+      overlay(skill, "stage-text", plan.skill);
+      show(skill, "ability", plan.reading, plan.ability);
+    }
+    if (!plan.linger) return;
+    const groups = /* @__PURE__ */ new Map();
+    for (const state of plan.states) {
+      if (!state.notes.length) continue;
+      const key = [state.seat, state.zone, ...state.notes].join("|");
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(state);
+    }
+    const bar = overlay(table, "motion-strip status-changes");
+    const details = [];
+    for (const group of groups.values()) {
+      const { seat, zone, card, notes } = group[0];
+      const who = zone === "leader" ? SEATS[seat] + "·主战者" : SEATS[seat] + (zone === "board" ? "·场" : "·手") + group.map((c) => c.index + 1).join("、");
+      const message = notes.join(" · ");
+      const name = card && group.length === 1 ? view.translate(card.name) : "";
+      details.push([who, name, message].filter(Boolean).join(" · "));
+      const item = overlay(bar, "change seat-" + seat);
+      overlay(item, "where", who);
+      if (name) overlay(item, "whose", name);
+      overlay(item, "what", message);
+    }
+    ribbon.title += "\n" + details.join("\n");
+    if (bar.scrollWidth > bar.clientWidth) bar.classList.add("compact");
+    if (bar.scrollWidth > bar.clientWidth) bar.classList.add("dense");
+    if (bar.scrollWidth > bar.clientWidth || bar.scrollHeight > bar.clientHeight) {
+      const messages = [...new Set(plan.states.flatMap((s) => s.notes))];
+      bar.replaceChildren();
+      overlay(bar, "stage-text", messages.join(" · "));
+    }
+    show(bar, "status", plan.linger, plan.status);
+  }
+  function feedback(view, before, after, exits, run) {
+    const { plan, step, table, targets } = view;
+    strike(view, before, after, exits, run);
+    for (const label of table.querySelectorAll(".link-label")) {
+      prior(label, null, label.classList.contains("random-label") ? plan.randomAim : plan.aim, run);
+    }
+    const marked = new Map(view.routes.map((r) => [r.link.to, r.kind]));
+    for (const p of targets.highlights) if (!view.hidden || p.zone !== "hand") marked.set(p, "random");
+    for (const [p, kind] of marked) {
+      const el = p.zone === "leader" ? after.players[p.seat].life.el : after.cards.get(p.after)?.el || exits.get(p.before);
+      if (!el) continue;
+      const ring = overlay(el, "mark mark-" + kind);
+      const aim = kind === "random" ? plan.randomAim : plan.aim;
+      temporary(run(ring, "target", [
+        { opacity: 0 },
+        { opacity: 1, offset: 0.3 },
+        { opacity: 1, offset: 0.8 },
+        { opacity: 0 }
+      ], plan.impact - aim + 50, aim));
+    }
+    for (const node of table.querySelectorAll(".departed")) prior(node, null, plan.sort + 90, run);
+    for (const node of table.querySelectorAll(".life-change,.result")) prior(node, null, plan.impact, run);
+    for (const [seat, change] of step.changes.entries()) {
+      const life = after.players[seat].life.el, was = before.players[seat].life.el;
+      const player = life.closest(".player"), oldPlayer = was.closest(".player");
+      for (const pile of ["hand", "deck", "grave"]) {
+        const selector = `[data-pile="${pile}"] .pile-count`;
+        prior(player.querySelector(selector), oldPlayer.querySelector(selector).textContent, plan.impact, run);
+      }
+      if (!change.life && !change.lifeLimit) continue;
+      prior(life.querySelector("b"), was.querySelector("b").textContent, plan.impact, run);
+      const bar = player.querySelector(".bar i");
+      run(bar, "life-bar", [
+        { width: oldPlayer.querySelector(".bar i").style.width },
+        { width: bar.style.width }
+      ], 285, plan.impact);
+      if (change.lifeLimit) {
+        prior(life.querySelector("span"), was.querySelector("span").textContent, plan.impact, run);
+        prior(life.querySelector("strong"), null, plan.impact, run);
+        flash(life, "limit-light", plan.impact, run);
+      } else vitality(life, change.life, plan.impact, run);
+    }
+    for (const { old, card, health, notes, evolve, barrier } of plan.states) {
+      const el = after.cards.get(card)?.el, was = before.cards.get(old)?.el;
+      if (!el || !was) continue;
+      const direct = evolve && targets.origin?.before === old;
+      const when = direct ? 225 : plan.impact;
+      if (evolve) evolution(el, was, direct ? 0 : when, run);
+      if (health) vitality(el, health, when, run);
+      for (const selector of [".cost", ".atk", ".def", ".keywords", ".boost", ".limit-loss"]) {
+        prior(el.querySelector(selector), was.querySelector(selector)?.textContent, when, run);
+      }
+      if (barrier) {
+        flash(el, "barrier", when, run);
+        const blocked = !health && (targets.links.some((l) => l.to.before === old) || view.action.kind === "attack" && targets.source === old);
+        if (blocked) notes[notes.indexOf("失去屏障")] = "屏障抵挡";
+      }
+      if (notes.length) {
+        const stacking = targets.origin?.stacked && targets.origin.after === card;
+        if (stacking) flash(el, "stack", 340, run);
+        run(el, "changed", [0, 1, 1, 0].map((k) => ({
+          boxShadow: `0 0 ${17 * k}px ${2 * k}px rgba(111,226,255,${0.56 * k})`
+        })), plan.linger, plan.status, "none");
+      }
+    }
+    for (const change of step.changes) {
+      for (const card of change.board.arrived) {
+        const el = after.cards.get(card)?.el;
+        if (el && (card.isEvolved || card.isSuperEvolved)) {
+          const from = targets.origin?.after === card ? before.cards.get(targets.source)?.el : null;
+          evolution(el, from, plan.impact + 230, run);
+        }
+      }
+    }
+    strip(view, run);
   }
 
   // src/motion.js
@@ -2401,6 +3019,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
         cards.set(card, measure(el));
       }
       return {
+        life: measure(row.querySelector(".life")),
         hand: measure(hand),
         backs: hidden ? [...hand.querySelectorAll(".back")].map(measure) : [],
         deck: measure(row.querySelector('[data-pile="deck"]')),
@@ -2411,7 +3030,8 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
   }
   function stopMotion(table) {
     for (const a of table.getAnimations({ subtree: true })) a.cancel();
-    for (const el of table.querySelectorAll(".motion-exit")) el.remove();
+    for (const el of table.querySelectorAll(".motion-exit,.motion-fx")) el.remove();
+    for (const el of table.querySelectorAll("[data-prior]")) delete el.dataset.prior;
   }
   function offset(from, to, scale) {
     const sx = scale ?? from.w / to.w;
@@ -2429,8 +3049,10 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       width: old.w + "px",
       height: old.h + "px"
     });
-    const art2 = old.el?.querySelector(".art");
-    if (art2) el.append(art2);
+    if (old.el) {
+      el.classList.toggle("was-hand", old.el.classList.contains("in-hand"));
+      el.append(...old.el.querySelectorAll(":scope > :is(.art,.piece-info,.cost,.evo-tag,.amulet-tag,.atk,.def,.used)"));
+    }
     table.append(el);
     return { el, end: backTo ? offset(backTo, old, 0.25) : "scale(.66)" };
   }
@@ -2441,17 +3063,54 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     const candidates = arrivals.filter((c) => !catalog.get(c.cardId).token);
     return candidates.length === count ? new Set(candidates) : null;
   }
+  function leave(el, kind, end, delay, run) {
+    const start = { transform: "none", opacity: 1 };
+    const finish = { transform: end, opacity: 0 };
+    let frames = [start, finish];
+    if (kind === "destroy") {
+      frames = [
+        start,
+        { transform: "scale(1.05) rotate(-3deg)", filter: "brightness(1.9) sepia(.7)", offset: 0.25 },
+        { transform: "translateY(13%) scale(.82) rotate(5deg)", filter: "brightness(.65) sepia(1)", opacity: 0.7, offset: 0.66 },
+        { transform: "translateY(31%) scale(.36) rotate(9deg)", opacity: 0 }
+      ];
+      const cracks = document.createElement("span");
+      cracks.className = "fracture";
+      el.append(cracks);
+      run(cracks, "fracture", [{ opacity: 0 }, { opacity: 1, offset: 0.27 }, { opacity: 0 }], 340, delay);
+    } else if (kind === "banish") {
+      frames = [
+        start,
+        {
+          transform: "translateY(-9%) scale(.91, 1.1)",
+          opacity: 0.85,
+          filter: "brightness(1.65) sepia(.65) hue-rotate(213deg)",
+          offset: 0.51
+        },
+        { transform: "translateY(-33%) scale(.05, 1.25)", filter: "brightness(3)", opacity: 0 }
+      ];
+    } else if (kind === "play") {
+      frames = [start, { ...finish, opacity: 0.8, offset: 0.9 }, finish];
+    } else if (kind === "discard" || kind === "shuffle") {
+      frames = [start, { ...finish, opacity: 0.76, offset: 0.89 }, finish];
+    }
+    const duration = kind === "play" ? 390 : kind === "destroy" || kind === "banish" ? 380 : 270;
+    const anim = run(el, kind, frames, duration, delay, "both");
+    anim.onfinish = anim.oncancel = () => el.remove();
+  }
   function moveCards(view, before) {
-    const { step, table, action, hidden, targets: { origin } } = view;
+    const { step, table, action, hidden, plan, targets: { origin } } = view;
     const after = layout(table, step.frame, hidden);
-    const speed = clamp(view.speed, 0.65, 3);
-    const run = (el, id, frames, duration, delay = 0) => el.animate(frames, {
+    const speed = view.speed;
+    const run = (el, id, frames, duration, delay = 0, fill = "backwards") => el.animate(frames, {
       id,
       duration: duration / speed,
       delay: delay / speed,
-      easing: "cubic-bezier(.22,.73,.29,1)",
-      fill: "backwards"
+      easing: frames.length > 2 ? "linear" : "cubic-bezier(.22,.73,.29,1)",
+      fill
     });
+    const exits = /* @__PURE__ */ new Map();
+    stageArrows(view, before, run);
     const flyBack = (from, to, id, delay) => {
       if (!from?.w || !to?.w) return;
       const w = clamp(table.clientWidth * 0.045, 23, 54);
@@ -2463,11 +3122,10 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
         { transform: "scale(.35)", opacity: 0 },
         { transform: offset(mid, start, 1), opacity: 1, offset: 0.45 },
         { transform: offset(to, start, 0.35), opacity: 0 }
-      ], id === "overflow" ? 580 : 340, delay);
+      ], id === "overflow" ? 580 : 340, delay, "both");
       anim.onfinish = anim.oncancel = () => el.remove();
     };
     const used = /* @__PURE__ */ new Set();
-    let settle = 0;
     const move = (to, from, kind, delay = 0) => {
       if (!to?.w || !from?.w) return;
       const shift = kind === "shift";
@@ -2489,11 +3147,17 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       }
       frames.push({ transform: "none", opacity: 1, zIndex });
       run(to.el, kind, frames, duration, delay);
-      if (to.el.matches(".focus-source,.focus-target")) settle = Math.max(settle, delay + duration);
     };
     const placed = after.cards.get(origin?.after);
     const caster = placed || (origin?.action ? after.cast : before.cards.get(origin?.before));
-    if (origin?.action && !placed) {
+    if (origin?.stacked && placed) {
+      const from = before.cards.get(origin.before);
+      if (from) {
+        const { el } = exitCard(table, from);
+        leave(el, "play", offset(placed, from, 0.68), 0, run);
+      } else flyBack(before.players[step.seat].hand, placed, "play", 0);
+      used.add(origin.before);
+    } else if (origin?.action && !placed) {
       const from = hidden ? before.players[step.seat].hand : before.cards.get(origin.before);
       move(after.cast, from, "cast");
       used.add(origin.before);
@@ -2508,7 +3172,10 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       const discarded = new Set(choices.filter((p) => p.exit === "discard").map((p) => p.before));
       const backToDeck = new Set(hand.redraw ? hand.left.filter((c) => c !== origin?.before) : choices.filter((p) => p.exit === "deck").map((p) => p.before));
       const fusion = action.kind === "fuse" && seat === step.seat ? view.targets.links.find((l) => l.from.exit === "fuse") : null;
-      if (overflow) flyBack(oldPlayer.deck, player.grave, "overflow", 80);
+      if (overflow) flyBack(oldPlayer.deck, player.grave, "overflow", plan.impact);
+      if (hidden && play && action.discardCount && oldPlayer.backs.length) {
+        for (let i = 0; i < action.discardCount; i++) flyBack(oldPlayer.hand, player.grave, "discard", plan.select);
+      }
       if (swap) {
         const count = hidden ? action.count : hand.anonymous;
         for (let i = 0; i < count; i++) {
@@ -2516,54 +3183,50 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
           flyBack(oldPlayer.deck, player.hand, "swap-in", 280 + 80 * i);
         }
       }
-      let spawn = 0;
       step.frame[side].board.forEach((card, i) => {
         const to = after.cards.get(card), old = board.previous.get(i);
         const played = play && origin.after === card;
         const discardedSummon = [...discarded].some((c) => c.cardId === card.cardId);
         const fromHand = played ? origin.before : !hidden && action.kind === "other" && hand.left.find((c) => c.cardId === card.cardId && !used.has(c));
         if (old && old.type === card.type) {
-          move(to, before.cards.get(old), "shift");
+          move(to, before.cards.get(old), "shift", plan.early.has(old) ? 0 : plan.sort);
         } else if (played || fromHand) {
           if (fromHand) used.add(fromHand);
           const source = hidden ? { ...oldPlayer.hand, w: to.w * 0.5, h: to.h * 0.5 } : before.cards.get(fromHand);
           move(to, source || after.cast, "play");
         } else {
-          const prior = board.left.find((c) => c.cardId === card.cardId && c.type !== card.type);
-          const from = discardedSummon ? player.grave : before.cards.get(prior) || generating || to;
-          move(to, from, "summon", (discardedSummon ? 285 : play ? 145 : 45) + spawn++ * 55);
+          const prior2 = board.left.find((c) => c.cardId === card.cardId && c.type !== card.type);
+          const from = discardedSummon ? player.grave : before.cards.get(prior2) || generating || to;
+          const triggered = plan.triggers.has(card);
+          move(to, from, "summon", triggered ? plan.randomAim - 390 : plan.impact);
         }
       });
       if (hidden) {
         player.backs.forEach((to, i) => {
           const from = oldPlayer.backs[i];
-          if (from) move(to, from, "shift");
-          else move(to, deck < 0 ? oldPlayer.deck : generating || to, deck < 0 ? "draw" : "generate");
+          if (from) move(to, from, "shift", plan.sort);
+          else move(to, deck < 0 ? oldPlayer.deck : generating || to, deck < 0 ? "draw" : "generate", plan.impact);
         });
       } else {
         const draws = drawnCards(hand.arrived, backToDeck.size + (hand.inserted || 0) - deck, view.catalog);
-        let entered = 0;
         step.frame[side + "Hand"].forEach((card, i) => {
           const to = after.cards.get(card), old = hand.previous.get(i);
           if (hand.unconfirmed?.has(card)) return;
           const returned = !old && !destroyed.includes(card.cardId) && board.left.find((c) => c.cardId === card.cardId && !used.has(c));
-          if (old) move(to, before.cards.get(old), "shift");
+          if (old) move(to, before.cards.get(old), "shift", plan.sort);
           else if (returned) {
             used.add(returned);
-            move(to, before.cards.get(returned), "return");
+            move(to, before.cards.get(returned), "return", plan.impact);
           } else {
             const draw = swap || draws?.has(card);
             const replaces = !draw && destroyed.includes(card.cardId) && board.left.some((c) => c.cardId === card.cardId);
             const start = draw ? oldPlayer.deck : replaces ? player.grave : draws && generating || to;
-            move(
-              to,
-              start,
-              draw ? "draw" : "generate",
-              (backToDeck.size || replaces ? 265 : swap || play ? 155 : 30) + entered++ * 50
-            );
+            const wait = swap ? 280 : hand.redraw || replaces ? plan.impact + 255 : plan.impact;
+            move(to, start, draw ? "draw" : "generate", wait);
           }
         });
       }
+      const kinds = exitKinds(step, seat, used, /* @__PURE__ */ new Set([...discarded, ...backToDeck, fusion?.from.before]));
       for (const card of [...board.left, ...hand.left]) {
         const old = before.cards.get(card);
         if (!old || used.has(card) || hand.unconfirmed?.has(card)) continue;
@@ -2572,28 +3235,13 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
         const discard = discarded.has(card);
         const dest = fuse ? placed : shuffle ? player.deck : discard ? player.grave : null;
         const { el, end } = exitCard(table, old, dest);
-        const id = fuse ? "fuse" : shuffle ? "shuffle" : discard ? "discard" : "leave";
-        const anim = run(el, id, [{ transform: "none", opacity: 1 }, { transform: end, opacity: 0 }], 270);
-        anim.onfinish = anim.oncancel = () => el.remove();
+        const kind = fuse ? "fuse" : shuffle ? "shuffle" : discard ? "discard" : kinds.get(card) || "leave";
+        const delay = swap ? 0 : fuse || discard || shuffle ? plan.select : plan.sort;
+        exits.set(card, el);
+        leave(el, kind, end, delay, run);
       }
     }
-    for (const group of table.querySelectorAll(".arrows g")) {
-      const delay = Math.max(0, settle - 90);
-      const beam = group.querySelector(".beam");
-      if (!group.classList.contains("inferred")) {
-        const length = beam.getTotalLength();
-        for (const path of group.querySelectorAll(".beam,.outline")) {
-          run(path, "arrow", [
-            { strokeDasharray: length, strokeDashoffset: length },
-            { strokeDasharray: length, strokeDashoffset: 0 }
-          ], 280, delay);
-        }
-      } else {
-        run(beam, "arrow", [{ strokeDashoffset: 26 }, { strokeDashoffset: 0 }], 310, delay);
-      }
-      run(group, "reveal", [{ opacity: 0 }, { opacity: 1 }], 150, delay);
-      run(group.querySelector(".tip"), "tip", [{ opacity: 0 }, { opacity: 1 }], 120, delay + 130);
-    }
+    feedback(view, before, after, exits, run);
   }
 
   // src/viewer.js
@@ -2692,8 +3340,13 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
         e.target.blur();
       });
       bind(this.$(".speed select"), "change", (e) => {
-        this.speed = +e.target.value;
-        this.schedule();
+        const speed = +e.target.value;
+        const remaining = Math.max(0, this.deadline - performance.now()) * this.speed;
+        for (const a of this.table.getAnimations({ subtree: true })) {
+          a.playbackRate *= speed / this.speed;
+        }
+        this.speed = speed;
+        if (this.playing) this.schedule(remaining);
         e.target.blur();
       });
       bind(this.narrow, "change", () => this.toggleLog(!this.narrow.matches));
@@ -2819,6 +3472,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       this.table.dataset.frame = this.displayFrame.seq ?? this.index;
       this.routes = attachArrows(this);
       drawArrows(this.table, this.routes);
+      this.plan = step.prev && !this.comparing ? timeline(this) : null;
       if (before) moveCards(this, before);
       this.warmNext();
       this.slider.value = this.index;
@@ -2865,13 +3519,15 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       btn.title = label + " (空格)";
       btn.setAttribute("aria-label", btn.title);
     }
-    schedule() {
+    schedule(duration = this.plan?.duration ?? 1200) {
       clearTimeout(this.timer);
       if (!this.playing) return;
+      const delay = duration / this.speed;
+      this.deadline = performance.now() + delay;
       this.timer = setTimeout(() => {
         this.seek(this.index + 1, true);
         this.schedule();
-      }, 1600 / this.speed);
+      }, delay);
     }
     pause() {
       clearTimeout(this.timer);

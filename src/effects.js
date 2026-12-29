@@ -26,10 +26,11 @@ function handRule(line, from) {
   return {
     from, seat: from.seat, zone: 'hand', kind: m[3] ? 'random' : 'effect',
     count: Number(m[1] || m[2] || m[3]), remove: /舍弃|消失|返回牌组/.test(line),
+    discard: line.includes('舍弃'),
   }
 }
 
-function activeLines(meta, action, origin, step) {
+export function activeLines(meta, action, origin, step) {
   const lines = (meta?.skill || '').split('\n')
   const modes = new Set([...action.raw?.matchAll(/モード\s*(\d+)/g) || []].map(m => m[1]))
   const all = meta?.skill?.match(/若自己的战场上的卡牌的张数为(\d+)张或以上，则改为发动所有能力/)
@@ -76,7 +77,8 @@ export function effectRules(step, action, catalog, origin, cards) {
   const artifacts = step.frame[SIDES[seat]].artifactKindCardIds
   const newArtifact = arrivals.some(c => artifacts?.includes(c.cardId))
   if (origin) {
-    const source = cardMeta(catalog, action.amulet ? origin.after : origin.before || origin.after)
+    const meta = cardMeta(catalog, action.amulet ? origin.after : origin.before || origin.after)
+    const source = action.accelerate ? meta?.accelerate : meta
     if (action.raw) add(action.raw, origin)
     for (const line of activeLines(source, action, origin, step)) add(line, origin)
   }

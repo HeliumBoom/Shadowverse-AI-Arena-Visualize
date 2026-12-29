@@ -43,13 +43,17 @@ function findSource(step, action, cards, catalog) {
   const source = viable[0]
   if (viable.length > 1) source.inferred = true
   if (!fromHand) return source
-  const fresh = step.changes[step.seat].board.arrived.filter(c => c.name === action.source)
+  const board = step.changes[step.seat].board
+  const fresh = action.accelerate ? [] : board.arrived.filter(c => c.name === action.source)
+  const stacks = !action.accelerate && !fresh.length ? cards[step.seat].board.filter(p =>
+    p.before.type === 'amulet' && p.before.name === action.source && p.before.stackCount != null &&
+    p.after?.stackCount > p.before.stackCount) : []
   const marked = fresh.filter(c => c.playedThisTurn)
   const arrivals = marked.length ? marked : fresh
   // The hand is unavailable in some records. A publicly played spell can
   // still originate from its action icon, never from a guessed hand slot.
-  return { seat: step.seat, zone, before: source?.before, after: arrivals[0], action: true,
-    inferred: source?.inferred || arrivals.length > 1 }
+  return { seat: step.seat, zone, before: source?.before, after: arrivals[0] || stacks[0]?.after, action: true,
+    stacked: !!stacks.length, inferred: source?.inferred || arrivals.length > 1 || stacks.length > 1 }
 }
 
 function changed({ before, after }) {
@@ -115,18 +119,30 @@ function addEffects(step, action, catalog, origin, cards, links, highlights) {
     let group = groups.find(g => g.kind === kind && g.options.length === options.length &&
       options.every((p, i) => g.options[i] === p))
     if (!group) {
-      group = { kind, options, sources: new Map() }
+      group = { kind, options, sources: new Map(), discard: rule.discard }
       groups.push(group)
-    }
+    } else if (!rule.discard) group.discard = false
     group.sources.set(from, Math.max(count, group.sources.get(from) || 0))
   }
-  const pending = new Map()
-  for (const { kind, options, sources } of groups) {
+  const pending = new Map(), triggers = new Set()
+  for (const { kind, options, sources, discard } of groups) {
     const capacity = [...sources.values()].reduce((n, count) => n + count, 0)
     if (options.length > capacity) continue
     const [from] = sources.keys()
+    // A group of newly arrived sources can be known without assigning
+    // individual victims to them. They must be visible before targeting.
+    if (kind === 'random' && [...sources.keys()].every(p => !p.before && p.after && !p.action)) {
+      for (const p of sources.keys()) triggers.add(p.after)
+    }
+    // A random hand loss may be a discard or a banishment. Require
+    // explicit wording, the full set of exits and matching pile changes.
+    const side = SIDES[options[0].seat]
+    const spent = discard && sources.size === 1 && options.length === capacity &&
+      step.frame[side].graveyardCount - step.prev[side].graveyardCount >= capacity &&
+      step.frame[side].banishedCount - step.prev[side].banishedCount === 0
     for (const to of options) {
       if (links.some(link => link.to === to)) continue
+      if (spent && !to.after) Object.assign(to, { exit: 'discard', inferred: true })
       const other = pending.get(to)
       if (sources.size > 1 || other === null || other && other.from !== from) pending.set(to, null)
       else pending.set(to, { from, to, kind, inferred: true })
@@ -136,6 +152,7 @@ function addEffects(step, action, catalog, origin, cards, links, highlights) {
     if (link) links.push(link)
     else highlights.push(to)
   }
+  return triggers
 }
 
 export function compareTargets(step, action, catalog = new Map()) {
@@ -146,6 +163,14 @@ export function compareTargets(step, action, catalog = new Map()) {
   const origin = action.source ? findSource(step, action, cards, catalog) : undefined
   const targets = namedTargets(action.refs || [], seat, cards, origin, catalog)
   if (origin) {
+    if (action.discardCount && !action.refs.some(r => r.exit === 'discard')) {
+      const spent = cards[seat].hand.filter(p => !p.after && p.before !== origin.before && !targets.includes(p))
+      // The count is explicit. The identities are inferred only if the
+      // complete set of unaccounted hand exits matches it.
+      if (spent.length === action.discardCount) {
+        for (const p of spent) targets.push(Object.assign(p, { exit: 'discard', inferred: true }))
+      }
+    }
     const kind = action.kind === 'attack' ? 'attack' : 'effect'
     for (const to of targets) {
       const link = action.kind === 'fuse' ? { from: to, to: origin, kind } : { from: origin, to, kind }
@@ -153,11 +178,10 @@ export function compareTargets(step, action, catalog = new Map()) {
       links.push(link)
     }
   }
-  if ((origin || step.endStages) && action.kind !== 'attack') {
-    addEffects(step, action, catalog, origin, cards, links, highlights)
-  }
+  const triggers = (origin || step.endStages) && action.kind !== 'attack'
+    ? addEffects(step, action, catalog, origin, cards, links, highlights) : new Set()
   return {
-    origin, links, highlights, source: origin?.before,
+    origin, links, highlights, triggers, source: origin?.before,
     target: targets.find(t => t.zone === 'board')?.before,
     leader: targets.find(t => t.zone === 'leader')?.seat,
   }

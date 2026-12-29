@@ -19,7 +19,7 @@ const audit = JSON.parse(read('audit'))
 assert.equal(new Set(ids).size, 56)
 assert.deepEqual(ids, audit.samples.map(s => s.id))
 const cases = new Map(audit.events.map(e => [e.key, e.category]))
-const output = resolve('test-results/regression')
+const output = resolve(process.argv[3] || 'test-results/regression')
 mkdirSync(output, { recursive: true })
 const summary = { games: [], cases: {}, failures: [] }
 const browser = await launch()
@@ -117,7 +117,7 @@ function checkStep(key, replay, step, catalog, row, stats, targets) {
     check(lineCount('attack') === 1, 'attack')
   } else if (action.kind === 'play') {
     stats.plays++
-    const enters = changes[seat].board.arrived.some(c => c.name === action.source)
+    const enters = !action.accelerate && (origin?.stacked || changes[seat].board.arrived.some(c => c.name === action.source))
     check(count('play') + count('cast') === 1 && hand.includes(origin?.before) &&
       row.moves.some(([id, start]) => id === (enters ? 'play' : 'cast') && start === sourceSlot), 'play origin')
     if (enters && changes[seat].board.arrived.filter(c => c.name === action.source).length > 1) {
@@ -166,7 +166,7 @@ function checkStep(key, replay, step, catalog, row, stats, targets) {
       A4: sameHand && row.moves.some(([id, start]) => ['play', 'cast'].includes(id) && start === sourceSlot),
       A5: sameOrder.some(Boolean) && !row.moves.some(([id, start, end]) =>
         id === 'shift' && start?.includes(':board:') && sameOrder[Number(start[0])] && start !== end),
-      B1: !count('return') && count('leave') && (count('draw') || count('generate')),
+      B1: !count('return') && (count('destroy') || count('leave')) && (count('draw') || count('generate')),
       B2: count('cast') && count('draw'),
       B3: count('swap-in') > 0 && count('swap-in') === count('swap-out') && swapIns.length === action.count,
       B4: row.caption.includes('保留全部手牌'),

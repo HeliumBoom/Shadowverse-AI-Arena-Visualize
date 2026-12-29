@@ -113,6 +113,7 @@ function playerPlate(view, seat) {
   const { step, replay, translate } = view
   const side = SIDES[seat], p = view.displayFrame[side]
   const delta = view.comparing ? 0 : step.changes[seat].life
+  const limit = step.changes[seat].lifeLimit
   const name = p.agentName || replay.game[side + 'AgentName']
   const active = activeSeat(view.displayFrame) === seat
   const label = opening(view.displayFrame) ? '换牌中' : '行动中'
@@ -124,9 +125,9 @@ function playerPlate(view, seat) {
       <span class="agent" title="${name}">${name}</span>
     </span>
     <span class="vitals">
-      <span class="life ${delta < 0 ? 'damaged' : ''}">
+      <span class="life ${delta < 0 && !limit ? 'damaged' : ''}">
         ${icon('hp', 20)}<b>${p.life}</b><span>/ ${p.maxLife}</span>
-        ${delta ? html`<strong class="${delta > 0 ? 'heal' : 'hit'}">${signed(delta)}</strong>` : ''}
+        ${delta ? html`<strong class="${limit ? 'limit-change' : delta > 0 ? 'heal' : 'hit'}">${signed(delta)}</strong>` : ''}
       </span>
       <span class="bar"><i style="width:${hp}%"></i></span>
     </span>
@@ -141,7 +142,7 @@ function playerPlate(view, seat) {
     </span>
     <span class="counts">
       ${[['hand', '手牌', p.handCount], ['deck', '牌组', p.deckCount], ['grave', '墓场', p.graveyardCount]].map(
-        ([symbol, title, value]) => html`<span data-pile="${symbol}" title="${title}">${icon(symbol, 15)}<small>${title}</small>${value}</span>`)}
+        ([symbol, title, value]) => html`<span data-pile="${symbol}" title="${title}">${icon(symbol, 15)}<small>${title}</small><span class="pile-count">${value}</span></span>`)}
     </span>
     <span class="effects">
       ${p.showRally && html`<span>协作 ${p.rally}</span>`}
@@ -170,7 +171,8 @@ export function battle(view) {
   const origin = view.targets?.origin
   const card = origin?.before || origin?.after || { cardId: replay.names.get(action.source) }
   const source = !(view.hidden && action.kind === 'fuse') &&
-    cardMeta(view.catalog, action.amulet ? { ...card, type: 'amulet' } : card)
+    (cardMeta(view.catalog, action.amulet ? { ...card, type: 'amulet' } : card) ||
+      (action.accelerate && card.cardId && { id: card.cardId, name: view.translate(action.source) }))
   const desc = [view.hidden ? action.text : step.desc, action.detail].filter(Boolean).join('\n')
   const overflow = step.changes.findIndex(c => c.overflow)
   const inferred = origin?.inferred && !(view.hidden && origin.zone === 'hand') ||
@@ -183,11 +185,11 @@ export function battle(view) {
       ${view.comparing && html`<strong class="before-tag">操作前</strong>`}
       ${end && html`<strong class="result">${icon('crown', 18)}${outcome(replay.game)}</strong>`}
       ${!end && step.seat != null && html`<span class="actor">${SEATS[step.seat]}</span>`}
-      ${source ? html`<button type="button" class="source-art" data-show="meta:${source.id}" aria-label="查看${source.name}">${art({}, source)}</button>`
+      ${source ? html`<button type="button" class="source-art" data-show="${action.accelerate ? 'accelerate' : 'meta'}:${source.id}" aria-label="查看${action.accelerate ? '激奏 · ' : ''}${source.name}">${art({}, source)}</button>`
         : html`<span class="cast-icon">${icon(action.kind === 'play' ? 'card' : action.kind)}</span>`}
       ${note && html`<span class="inference-note">${note}</span>`}
       <span class="ribbon-text">${action.text}</span>
-      ${!view.comparing && step.changes.map((c, i) => c.life ? html`<span class="life-change ${c.life < 0 ? 'hit' : 'heal'}">${SEATS[i]} ${icon('hp', 12)} ${signed(c.life)}</span>` : '')}
+      ${!view.comparing && step.changes.map((c, i) => c.life ? html`<span class="life-change ${c.lifeLimit ? 'limit-change' : c.life < 0 ? 'hit' : 'heal'}">${SEATS[i]} ${icon('hp', 12)} ${signed(c.life)}</span>` : '')}
       <span class="line"></span>
     </div>
     ${playerSide(view, flipped ? 1 : 0, false)}`
@@ -198,20 +200,21 @@ export function cardDetail(view, key) {
   const side = SIDES[seat]
   const frame = view.displayFrame
   if (zone === 'hand' && view.hidden) return ''
-  const card = seat === 'meta' ? { cardId: Number(zone) } :
+  const accelerate = seat === 'accelerate'
+  const card = seat === 'meta' || accelerate ? { cardId: Number(zone), name: accelerate ? view.action?.source : '' } :
     zone === 'hand' ? frame[side + 'Hand'][index] : frame[side]?.board[index]
   if (!card) return ''
   const meta = cardMeta(view.catalog, card)
   const name = displayName(card, meta)
   const state = evolved(card)
-  const skill = (state && meta?.evoSkill) || meta?.skill
+  const skill = accelerate ? meta?.accelerate?.skill : (state && meta?.evoSkill) || meta?.skill
   const flags = cardFlags(card)
   if (card.playedThisTurn) flags.push('本回合使用')
   if (card.attacksThisTurn) flags.push('已攻击 ' + card.attacksThisTurn + ' 次')
   return html`<article class="card-detail">
     <div class="full-art">${art(card, meta)}</div>
     <div class="detail-text">
-      <div class="eyebrow">${TYPE[card.type || meta?.type] || '卡牌'}${meta && meta.id !== card.cardId
+      <div class="eyebrow">${accelerate ? '激奏 · 法术' : TYPE[card.type || meta?.type] || '卡牌'}${meta && meta.id !== card.cardId
         ? ` · 回放 #${card.cardId} · 结晶 #${meta.id}` : `${meta?.token ? ' · 衍生牌' : ''} · #${card.cardId}`}</div>
       <h2>${name}</h2>
       ${card.name && name !== card.name && html`<div class="jp">${card.name}</div>`}
@@ -221,9 +224,14 @@ export function cardDetail(view, key) {
         ${card.attack != null && html`<span>攻击 ${card.attack}</span><span>生命 ${card.defense} / ${card.maxDefense}</span>`}
         ${flags.map(flag => html`<span>${flag}</span>`)}
       </div>
-      ${meta && html`<p class="base">原始费用 ${meta.cost}${meta.type === 'follower' ? ` · 基础攻防 ${meta.atk}/${meta.life}` : ''}</p>`}
+      ${!accelerate && meta && html`<p class="base">原始费用 ${meta.cost}${meta.type === 'follower' ? ` · 基础攻防 ${meta.atk}/${meta.life}` : ''}</p>`}
       ${meta?.artId && html`<p class="base">结晶形态沿用原卡图</p>`}
+      ${accelerate && html`<p class="base">${meta?.accelerate?.cost != null
+        ? `激奏费用 ${meta.accelerate.cost} PP` : `本步 PP 净变化 ${signed(view.step.changes[view.step.seat].pp)}`}</p>`}
       ${skill && html`<p class="ability">${skill}</p>`}
+      ${accelerate && !skill && html`<p class="base">未取得可核实的激奏能力。</p>`}
+      ${!accelerate && zone === 'hand' && meta?.accelerate?.skill &&
+        html`<p class="ability">【激奏 ${meta.accelerate.cost}】${meta.accelerate.skill}</p>`}
       ${meta && !meta.token && html`<a class="official" href="https://shadowverse-wb.com/chs/deck/cardslist/card/?card_id=${meta.id}"
         target="_blank" rel="noopener noreferrer">在官方卡库中查看 ${icon('link', 14)}</a>`}
       ${!meta && html`<p class="base">暂无官方简中资料，以上为回放记录。</p>`}

@@ -37,10 +37,15 @@ export function compactSet(payload) {
     if (!c?.name || !Number.isSafeInteger(c.card_id)) return
     const skill = ability(c.skill_text)
     const evoSkill = ability(e?.skill_text)
+    const data = payload.data
+    const ids = data.cards?.[c.card_id]?.specific_effect_card_ids
+    const forms = Array.isArray(ids) ? ids.map(id => data.specific_effect_card_info?.[id]) : []
+    const spell = forms.find(f => f?.specific_effect_type === 3 && data.specific_effect_type_names?.[3] === '激奏')
+    const accelerate = spell && { cost: spell.cost, skill: ability(spell.skill_text), type: 'spell' }
     result.push({
       id: c.card_id, name: c.name, cost: c.cost, atk: c.atk, life: c.life, class: c.class,
       type: ({ 1: 'follower', 2: 'amulet', 3: 'amulet', 4: 'spell' })[c.type],
-      token: Boolean(c.is_token), skill, evoSkill: evoSkill !== skill ? evoSkill : '',
+      token: Boolean(c.is_token), accelerate, skill, evoSkill: evoSkill !== skill ? evoSkill : '',
       image: hash(c.card_image_hash), evo: hash(e?.card_image_hash),
     })
   }
@@ -88,7 +93,7 @@ function cacheRead(key) {
 }
 
 export async function loadCatalog(replay, catalog, onChange, signal, force = false) {
-  const key = id => 'svwb:chs:v1:' + id
+  const key = id => 'svwb:chs:v2:' + id
   const ids = new Set(replay.names.values())
   const packs = new Set([...ids].map(packId).filter(Boolean))
   const add = items => {
@@ -102,7 +107,10 @@ export async function loadCatalog(replay, catalog, onChange, signal, force = fal
   const queue = []
   for (const id of packs) {
     const cached = cacheRead(key(id))
-    if (cached) add(cached.cards)
+    // Keep the previous image and text cache usable while fetching the
+    // additional form data, including when the pack server is unavailable.
+    const fallback = cached || cacheRead('svwb:chs:v1:' + id)
+    if (fallback) add(fallback.cards)
     if (force || !cached || Date.now() - cached.time >= CACHE_AGE) queue.push(id)
   }
   const worker = async () => {

@@ -1,4 +1,7 @@
 import { SIDES, clamp } from './replay.js'
+import { exitKinds } from './timeline.js'
+import { stageArrows } from './arrows.js'
+import { feedback } from './feedback.js'
 
 function measure(el) {
   if (!el) return null
@@ -19,6 +22,7 @@ export function layout(table, frame, hidden) {
       cards.set(card, measure(el))
     }
     return {
+      life: measure(row.querySelector('.life')),
       hand: measure(hand), backs: hidden ? [...hand.querySelectorAll('.back')].map(measure) : [],
       deck: measure(row.querySelector('[data-pile="deck"]')),
       grave: measure(row.querySelector('[data-pile="grave"]')),
@@ -29,7 +33,8 @@ export function layout(table, frame, hidden) {
 
 export function stopMotion(table) {
   for (const a of table.getAnimations({ subtree: true })) a.cancel()
-  for (const el of table.querySelectorAll('.motion-exit')) el.remove()
+  for (const el of table.querySelectorAll('.motion-exit,.motion-fx')) el.remove()
+  for (const el of table.querySelectorAll('[data-prior]')) delete el.dataset.prior
 }
 
 function offset(from, to, scale) {
@@ -39,8 +44,8 @@ function offset(from, to, scale) {
 }
 
 function exitCard(table, old, backTo) {
-  // Reuse the detached artwork; don't clone an interactive card or request
-  // another image. Exiting pieces must not count as cards in the new frame.
+  // Keep the outgoing face readable through targeting and impact. Move
+  // its static children, never its button, transient badges or old hits.
   const el = document.createElement('span')
   el.className = 'motion-exit'
   el.setAttribute('aria-hidden', 'true')
@@ -49,8 +54,10 @@ function exitCard(table, old, backTo) {
     top: old.y - old.h / 2 - bounds.top + 'px', left: old.x - old.w / 2 - bounds.left + 'px',
     width: old.w + 'px', height: old.h + 'px',
   })
-  const art = old.el?.querySelector('.art')
-  if (art) el.append(art)
+  if (old.el) {
+    el.classList.toggle('was-hand', old.el.classList.contains('in-hand'))
+    el.append(...old.el.querySelectorAll(':scope > :is(.art,.piece-info,.cost,.evo-tag,.amulet-tag,.atk,.def,.used)'))
+  }
   table.append(el)
   return { el, end: backTo ? offset(backTo, old, .25) : 'scale(.66)' }
 }
@@ -66,14 +73,44 @@ export function drawnCards(arrivals, count, catalog) {
   return candidates.length === count ? new Set(candidates) : null
 }
 
+// A confirmed destruction flashes and fractures. A confirmed banishment
+// dissolves upwards. Unknown exits keep the neutral fade.
+function leave(el, kind, end, delay, run) {
+  const start = { transform: 'none', opacity: 1 }
+  const finish = { transform: end, opacity: 0 }
+  let frames = [start, finish]
+  if (kind === 'destroy') {
+    frames = [start, { transform: 'scale(1.05) rotate(-3deg)', filter: 'brightness(1.9) sepia(.7)', offset: .25 },
+      { transform: 'translateY(13%) scale(.82) rotate(5deg)', filter: 'brightness(.65) sepia(1)', opacity: .7, offset: .66 },
+      { transform: 'translateY(31%) scale(.36) rotate(9deg)', opacity: 0 }]
+    const cracks = document.createElement('span')
+    cracks.className = 'fracture'
+    el.append(cracks)
+    run(cracks, 'fracture', [{ opacity: 0 }, { opacity: 1, offset: .27 }, { opacity: 0 }], 340, delay)
+  } else if (kind === 'banish') {
+    frames = [start, { transform: 'translateY(-9%) scale(.91, 1.1)', opacity: .85,
+      filter: 'brightness(1.65) sepia(.65) hue-rotate(213deg)', offset: .51 },
+    { transform: 'translateY(-33%) scale(.05, 1.25)', filter: 'brightness(3)', opacity: 0 }]
+  } else if (kind === 'play') {
+    frames = [start, { ...finish, opacity: .8, offset: .9 }, finish]
+  } else if (kind === 'discard' || kind === 'shuffle') {
+    frames = [start, { ...finish, opacity: .76, offset: .89 }, finish]
+  }
+  const duration = kind === 'play' ? 390 : kind === 'destroy' || kind === 'banish' ? 380 : 270
+  const anim = run(el, kind, frames, duration, delay, 'both')
+  anim.onfinish = anim.oncancel = () => el.remove()
+}
+
 export function moveCards(view, before) {
-  const { step, table, action, hidden, targets: { origin } } = view
+  const { step, table, action, hidden, plan, targets: { origin } } = view
   const after = layout(table, step.frame, hidden)
-  const speed = clamp(view.speed, .65, 3)
-  const run = (el, id, frames, duration, delay = 0) => el.animate(frames, {
+  const speed = view.speed
+  const run = (el, id, frames, duration, delay = 0, fill = 'backwards') => el.animate(frames, {
     id, duration: duration / speed, delay: delay / speed,
-    easing: 'cubic-bezier(.22,.73,.29,1)', fill: 'backwards',
+    easing: frames.length > 2 ? 'linear' : 'cubic-bezier(.22,.73,.29,1)', fill,
   })
+  const exits = new Map()
+  stageArrows(view, before, run)
   const flyBack = (from, to, id, delay) => {
     if (!from?.w || !to?.w) return
     const w = clamp(table.clientWidth * .045, 23, 54)
@@ -85,11 +122,10 @@ export function moveCards(view, before) {
       { transform: 'scale(.35)', opacity: 0 },
       { transform: offset(mid, start, 1), opacity: 1, offset: .45 },
       { transform: offset(to, start, .35), opacity: 0 },
-    ], id === 'overflow' ? 580 : 340, delay)
+    ], id === 'overflow' ? 580 : 340, delay, 'both')
     anim.onfinish = anim.oncancel = () => el.remove()
   }
   const used = new Set()
-  let settle = 0
   const move = (to, from, kind, delay = 0) => {
     if (!to?.w || !from?.w) return
     const shift = kind === 'shift'
@@ -112,11 +148,17 @@ export function moveCards(view, before) {
     }
     frames.push({ transform: 'none', opacity: 1, zIndex })
     run(to.el, kind, frames, duration, delay)
-    if (to.el.matches('.focus-source,.focus-target')) settle = Math.max(settle, delay + duration)
   }
   const placed = after.cards.get(origin?.after)
   const caster = placed || (origin?.action ? after.cast : before.cards.get(origin?.before))
-  if (origin?.action && !placed) {
+  if (origin?.stacked && placed) {
+    const from = before.cards.get(origin.before)
+    if (from) {
+      const { el } = exitCard(table, from)
+      leave(el, 'play', offset(placed, from, .68), 0, run)
+    } else flyBack(before.players[step.seat].hand, placed, 'play', 0)
+    used.add(origin.before)
+  } else if (origin?.action && !placed) {
     const from = hidden ? before.players[step.seat].hand : before.cards.get(origin.before)
     move(after.cast, from, 'cast')
     used.add(origin.before)
@@ -132,7 +174,10 @@ export function moveCards(view, before) {
     const backToDeck = new Set(hand.redraw ? hand.left.filter(c => c !== origin?.before) :
       choices.filter(p => p.exit === 'deck').map(p => p.before))
     const fusion = action.kind === 'fuse' && seat === step.seat ? view.targets.links.find(l => l.from.exit === 'fuse') : null
-    if (overflow) flyBack(oldPlayer.deck, player.grave, 'overflow', 80)
+    if (overflow) flyBack(oldPlayer.deck, player.grave, 'overflow', plan.impact)
+    if (hidden && play && action.discardCount && oldPlayer.backs.length) {
+      for (let i = 0; i < action.discardCount; i++) flyBack(oldPlayer.hand, player.grave, 'discard', plan.select)
+    }
     if (swap) {
       const count = hidden ? action.count : hand.anonymous
       for (let i = 0; i < count; i++) {
@@ -140,7 +185,6 @@ export function moveCards(view, before) {
         flyBack(oldPlayer.deck, player.hand, 'swap-in', 280 + 80 * i)
       }
     }
-    let spawn = 0
     step.frame[side].board.forEach((card, i) => {
       const to = after.cards.get(card), old = board.previous.get(i)
       const played = play && origin.after === card
@@ -150,7 +194,7 @@ export function moveCards(view, before) {
       const fromHand = played ? origin.before : !hidden && action.kind === 'other' &&
         hand.left.find(c => c.cardId === card.cardId && !used.has(c))
       if (old && old.type === card.type) {
-        move(to, before.cards.get(old), 'shift')
+        move(to, before.cards.get(old), 'shift', plan.early.has(old) ? 0 : plan.sort)
       } else if (played || fromHand) {
         if (fromHand) used.add(fromHand)
         const source = hidden ? { ...oldPlayer.hand, w: to.w * .5, h: to.h * .5 } : before.cards.get(fromHand)
@@ -158,7 +202,8 @@ export function moveCards(view, before) {
       } else {
         const prior = board.left.find(c => c.cardId === card.cardId && c.type !== card.type)
         const from = discardedSummon ? player.grave : before.cards.get(prior) || generating || to
-        move(to, from, 'summon', (discardedSummon ? 285 : play ? 145 : 45) + spawn++ * 55)
+        const triggered = plan.triggers.has(card)
+        move(to, from, 'summon', triggered ? plan.randomAim - 390 : plan.impact)
       }
     })
     if (hidden) {
@@ -166,29 +211,29 @@ export function moveCards(view, before) {
       // hand slot based on its private card id or show it in an exit layer.
       player.backs.forEach((to, i) => {
         const from = oldPlayer.backs[i]
-        if (from) move(to, from, 'shift')
-        else move(to, deck < 0 ? oldPlayer.deck : generating || to, deck < 0 ? 'draw' : 'generate')
+        if (from) move(to, from, 'shift', plan.sort)
+        else move(to, deck < 0 ? oldPlayer.deck : generating || to, deck < 0 ? 'draw' : 'generate', plan.impact)
       })
     } else {
       const draws = drawnCards(hand.arrived, backToDeck.size + (hand.inserted || 0) - deck, view.catalog)
-      let entered = 0
       step.frame[side + 'Hand'].forEach((card, i) => {
         const to = after.cards.get(card), old = hand.previous.get(i)
         if (hand.unconfirmed?.has(card)) return
         const returned = !old && !destroyed.includes(card.cardId) && board.left.find(c => c.cardId === card.cardId && !used.has(c))
-        if (old) move(to, before.cards.get(old), 'shift')
+        if (old) move(to, before.cards.get(old), 'shift', plan.sort)
         else if (returned) {
           used.add(returned)
-          move(to, before.cards.get(returned), 'return')
+          move(to, before.cards.get(returned), 'return', plan.impact)
         } else {
           const draw = swap || draws?.has(card)
           const replaces = !draw && destroyed.includes(card.cardId) && board.left.some(c => c.cardId === card.cardId)
           const start = draw ? oldPlayer.deck : replaces ? player.grave : (draws && generating) || to
-          move(to, start, draw ? 'draw' : 'generate',
-            (backToDeck.size || replaces ? 265 : swap || play ? 155 : 30) + entered++ * 50)
+          const wait = swap ? 280 : hand.redraw || replaces ? plan.impact + 255 : plan.impact
+          move(to, start, draw ? 'draw' : 'generate', wait)
         }
       })
     }
+    const kinds = exitKinds(step, seat, used, new Set([...discarded, ...backToDeck, fusion?.from.before]))
     for (const card of [...board.left, ...hand.left]) {
       const old = before.cards.get(card)
       if (!old || used.has(card) || hand.unconfirmed?.has(card)) continue
@@ -197,27 +242,11 @@ export function moveCards(view, before) {
       const discard = discarded.has(card)
       const dest = fuse ? placed : shuffle ? player.deck : discard ? player.grave : null
       const { el, end } = exitCard(table, old, dest)
-      const id = fuse ? 'fuse' : shuffle ? 'shuffle' : discard ? 'discard' : 'leave'
-      const anim = run(el, id, [{ transform: 'none', opacity: 1 }, { transform: end, opacity: 0 }], 270)
-      anim.onfinish = anim.oncancel = () => el.remove()
+      const kind = fuse ? 'fuse' : shuffle ? 'shuffle' : discard ? 'discard' : kinds.get(card) || 'leave'
+      const delay = swap ? 0 : fuse || discard || shuffle ? plan.select : plan.sort
+      exits.set(card, el)
+      leave(el, kind, end, delay, run)
     }
   }
-
-  // Draw the line only as its anchors settle. The final SVG remains visible
-  // while paused and under reduced motion, with no recurring animation.
-  for (const group of table.querySelectorAll('.arrows g')) {
-    const delay = Math.max(0, settle - 90)
-    const beam = group.querySelector('.beam')
-    if (!group.classList.contains('inferred')) {
-      const length = beam.getTotalLength()
-      for (const path of group.querySelectorAll('.beam,.outline')) {
-        run(path, 'arrow', [{ strokeDasharray: length, strokeDashoffset: length },
-          { strokeDasharray: length, strokeDashoffset: 0 }], 280, delay)
-      }
-    } else {
-      run(beam, 'arrow', [{ strokeDashoffset: 26 }, { strokeDashoffset: 0 }], 310, delay)
-    }
-    run(group, 'reveal', [{ opacity: 0 }, { opacity: 1 }], 150, delay)
-    run(group.querySelector('.tip'), 'tip', [{ opacity: 0 }, { opacity: 1 }], 120, delay + 130)
-  }
+  feedback(view, before, after, exits, run)
 }

@@ -4,6 +4,7 @@ import { html, icon } from './html.js'
 import { compareTargets } from './compare.js'
 import { attachArrows, drawArrows } from './arrows.js'
 import { layout, moveCards, stopMotion } from './motion.js'
+import { timeline } from './timeline.js'
 import { cardMeta, imageUrl, loadCatalog } from './catalog.js'
 import { clamp, makeReplay, stepUrl, turnJump, SIDES, opening } from './replay.js'
 import { describe, translator } from './actions.js'
@@ -88,7 +89,16 @@ export class Viewer {
     })
     bind(this.slider, 'pointerleave', () => { this.$('.seek-tip').hidden = true })
     bind(this.$('.jump select'), 'change', e => { this.seek(+e.target.value); e.target.blur() })
-    bind(this.$('.speed select'), 'change', e => { this.speed = +e.target.value; this.schedule(); e.target.blur() })
+    bind(this.$('.speed select'), 'change', e => {
+      const speed = +e.target.value
+      const remaining = Math.max(0, this.deadline - performance.now()) * this.speed
+      for (const a of this.table.getAnimations({ subtree: true })) {
+        a.playbackRate *= speed / this.speed
+      }
+      this.speed = speed
+      if (this.playing) this.schedule(remaining)
+      e.target.blur()
+    })
     bind(this.narrow, 'change', () => this.toggleLog(!this.narrow.matches))
     bind(this.dialog, 'cancel', e => { e.preventDefault(); this.dismiss() })
     bind(document, 'keydown', e => this.key(e), true)
@@ -217,6 +227,7 @@ export class Viewer {
     this.table.dataset.frame = this.displayFrame.seq ?? this.index
     this.routes = attachArrows(this)
     drawArrows(this.table, this.routes)
+    this.plan = step.prev && !this.comparing ? timeline(this) : null
     if (before) moveCards(this, before)
     this.warmNext()
     this.slider.value = this.index
@@ -268,13 +279,15 @@ export class Viewer {
     btn.setAttribute('aria-label', btn.title)
   }
 
-  schedule() {
+  schedule(duration = this.plan?.duration ?? 1200) {
     clearTimeout(this.timer)
     if (!this.playing) return
+    const delay = duration / this.speed
+    this.deadline = performance.now() + delay
     this.timer = setTimeout(() => {
       this.seek(this.index + 1, true)
       this.schedule()
-    }, 1600 / this.speed)
+    }, delay)
   }
 
   pause() {

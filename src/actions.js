@@ -74,11 +74,12 @@ function namedCard(text) {
 
 export function matches(card, ref, catalog) {
   if (card.name !== ref.name) return false
-  if (ref.cost != null && ref.cost !== card.cost) return false
-  if (ref.countdown != null && ref.countdown !== card.countdown) return false
+  if (ref.cost != null && card.cost != null && ref.cost !== card.cost) return false
+  if (ref.countdown != null && (card.type === 'follower' || card.countdown != null && ref.countdown !== card.countdown)) return false
   if (ref.attack == null) return true
   if (ref.zone !== 'hand' || card.attack != null) {
-    return ref.attack === card.attack && ref.defense === card.defense
+    return card.type !== 'amulet' && (card.attack == null || ref.attack === card.attack) &&
+      (card.defense == null || ref.defense === card.defense)
   }
   const meta = catalog?.get(card.cardId)
   if (!meta) return true // Only the name and the exit order are available offline.
@@ -168,7 +169,9 @@ export function describe(step, translate = String, hidden = false) {
     const target = refs.find(ref => ref.zone === 'board')?.name
     const leader = refs.some(ref => ref.zone === 'leader')
     const cost = origin.cost == null ? '' : `（${origin.cost}费）`
-    return { kind, source, target, leader, origin, refs, raw, detail, amulet: label === '结晶',
+    const discardCount = Number(raw.match(/(\d+)枚の手札を捨てる/)?.[1] || 0)
+    return { kind, source, target, leader, origin, refs, raw, detail, discardCount,
+      amulet: label === '结晶', accelerate: label === '激奏',
       text: `${label} ${translate(source)}${cost}` }
   }
   return { kind: 'other', text: translate(title) || '场面更新', detail }

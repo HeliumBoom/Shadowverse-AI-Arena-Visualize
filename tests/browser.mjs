@@ -91,7 +91,7 @@ try {
   await frame(7)
   assert.equal(await table.locator('.super').count(), 1)
   assert.equal(await text('.super .atk'), '6')
-  assert.equal(await table.locator('.super img').getAttribute('src'), 'https://shadowverse-wb.com/uploads/card_image/chs/card/' + '5'.repeat(32) + '.png')
+  assert.equal(await table.locator('.super .art:not(.motion-fx) img').getAttribute('src'), 'https://shadowverse-wb.com/uploads/card_image/chs/card/' + '5'.repeat(32) + '.png')
   await key('f')
   assert.equal(await table.locator('.top').getAttribute('data-seat'), '0')
   await click('hands')

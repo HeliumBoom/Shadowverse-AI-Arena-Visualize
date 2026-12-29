@@ -53,9 +53,10 @@ export function keywords(card) {
 // identical copies and even cross unrelated cards. Align the whole row first,
 // then prefer the survivors with the fewest changes among equally long matches.
 const traits = ['isEvolved', 'isSuperEvolved', 'cost', 'attack', 'defense', 'keywords',
-  'attacksThisTurn', 'actedThisTurn', 'boosts', 'countdown', 'atkMod', 'defMod', 'fused']
+  'attacksThisTurn', 'actedThisTurn', 'boosts', 'countdown', 'atkMod', 'defMod', 'fused',
+  'maxDefense', 'cantAttack', 'playedThisTurn']
 
-export function diffZone(before, after, removedIds = [], forced = new Set()) {
+export function diffZone(before, after, removedIds = [], forced = new Set(), later) {
   // New copies are appended. A logged exit consumes one old copy, even
   // when a last word replaces it before the next snapshot is taken.
   const remaining = new Map()
@@ -72,8 +73,21 @@ export function diffZone(before, after, removedIds = [], forced = new Set()) {
   const match = (i, j) => {
     const a = before[i], b = after[j]
     if (!eligible[j] || forced.has(a) || a.cardId !== b.cardId || a.type !== b.type) return -1
-    const penalty = traits.reduce((cost, k) => cost + Number(a[k] !== b[k]), 0)
-    return scores[i + 1][j + 1] + 1 + traits.length * Math.min(n, m) - penalty
+    // The counter may be missing in an intermediate frame. A later
+    // confirmed use gives an upper bound, never a reason to change
+    // the recorded board or assign an action to an identical sibling.
+    const proof = later?.get(b)
+    const mismatch = traits.reduce((cost, k) => {
+      const value = b[k] == null && proof?.named?.[k] != null ? proof.named[k] : b[k]
+      return cost + Number(a[k] !== value)
+    }, 0)
+    const turn = b.playedThisTurn ?? proof?.playedThisTurn
+    const conflict = a.boosts > (b.boosts ?? proof?.boosts) ||
+      a.isEvolved && (b.isEvolved ?? proof?.isEvolved) === false ||
+      later && (a.attacksThisTurn > (b.attacksThisTurn ?? proof?.attacksThisTurn) ||
+        turn != null && a.playedThisTurn != null && a.playedThisTurn !== turn)
+    const penalty = mismatch + (conflict ? traits.length : 0)
+    return scores[i + 1][j + 1] + 1 + 2 * traits.length * Math.min(n, m) - penalty
   }
   for (let i = n - 1; i >= 0; i--) {
     for (let j = m - 1; j >= 0; j--) {
@@ -96,7 +110,69 @@ export function diffZone(before, after, removedIds = [], forced = new Set()) {
     arrived: after.filter((_, k) => !previous.has(k)) }
 }
 
-function diffHand(before, after, action, catalog, old, deck) {
+// Only carry constraints backwards through a known survivor. A later
+// activation describes that instance, not every copy bearing the same id.
+// Never carry mutable stats (damage, cost, keywords) across other actions.
+function traceActions(step, action, later, catalog) {
+  const earlier = new Map()
+  const { prev, frame, seat, changes } = step
+  if (!prev || prev.turnCount !== frame.turnCount || opening(prev)) return earlier
+  const references = [...(action.refs || [])]
+  if (action.origin) references.push({ ...action.origin, zone: ['play', 'fuse'].includes(action.kind) ? 'hand' : 'board', actor: true })
+  for (const [owner, side] of SIDES.entries()) {
+    for (const zone of ['hand', 'board']) {
+      const diff = changes[owner][zone]
+      const oldRow = zone === 'hand' ? prev[side + 'Hand'] : prev[side].board
+      const row = zone === 'hand' ? frame[side + 'Hand'] : frame[side].board
+      const unclear = new Set([...diff.ambiguous].map(c => c.cardId))
+      const survivors = new Map([...diff.previous].map(([j, old]) => [old, row[j]]))
+      const exact = new Map()
+      for (const ref of references) {
+        if (ref.zone !== zone || owner !== (ref.enemy ? 1 - seat : seat)) continue
+        let candidates = oldRow.filter(c => matches(c, ref, catalog))
+        if (ref.actor && candidates.length > 1) {
+          const marked = candidates.filter(c => {
+            const after = survivors.get(c)
+            if (!after) return false
+            if (action.kind === 'attack') return after.attacksThisTurn > c.attacksThisTurn
+            if (['evolve', 'super'].includes(action.kind)) return after.isEvolved && !c.isEvolved
+            return false
+          })
+          if (marked.length === 1) candidates = marked
+        }
+        if (candidates.length === 1) exact.set(candidates[0], ref)
+      }
+      for (const old of oldRow) {
+        const card = survivors.get(old), ref = exact.get(old)
+        if (!card || unclear.has(old.cardId)) {
+          // Even a departing card can be qualified by this log. Never
+          // transfer facts from a new copy or an uncertain continuation.
+          if (ref) earlier.set(old, { named: ref })
+          continue
+        }
+        const next = later.get(card)
+        if (!ref && !next) continue
+        const result = {
+          // A named stat line applies only to the immediately preceding
+          // snapshot. Do not forward the next log's mutable qualifiers.
+          named: ref,
+          playedThisTurn: old.playedThisTurn ?? card.playedThisTurn ?? next?.playedThisTurn,
+          isEvolved: old.isEvolved ?? card.isEvolved ?? next?.isEvolved,
+          attacksThisTurn: old.attacksThisTurn ?? card.attacksThisTurn ?? next?.attacksThisTurn,
+          boosts: old.boosts ?? card.boosts ?? next?.boosts,
+        }
+        if (ref?.actor && action.kind === 'attack' && old.attacksThisTurn == null && result.attacksThisTurn > 0) {
+          result.attacksThisTurn--
+        }
+        if (ref?.actor && ['evolve', 'super'].includes(action.kind) && card.isEvolved) result.isEvolved = false
+        earlier.set(old, result)
+      }
+    }
+  }
+  return earlier
+}
+
+function diffHand(before, after, action, catalog, old, deck, later) {
   // Reserve the logged source and materials before comparing the remaining
   // hand. Same-name redraws at the tail must not silently undo their exits.
   const exits = (action?.refs || []).filter(r => r.exit && !r.enemy)
@@ -108,7 +184,7 @@ function diffHand(before, after, action, catalog, old, deck) {
     ids.push(options[0].cardId)
     if (options.length === 1) forced.add(options[0])
   }
-  const diff = diffZone(before, after, ids, forced)
+  const diff = diffZone(before, after, ids, forced, later)
   if (action?.kind === 'swap' && action.count != null) {
     // A name present on both sides of a mulligan doesn't tell us whether
     // that card was kept or redrawn. Only animate the known net exchanges.
@@ -119,7 +195,7 @@ function diffHand(before, after, action, catalog, old, deck) {
     }
     diff.anonymous = Math.max(0, action.count - diff.arrived.length + diff.unconfirmed.size / 2)
   }
-  if (action?.kind !== 'play' || action.amulet) return diff
+  if (action?.kind !== 'play' || action.amulet || action.accelerate) return diff
   const skill = catalog?.get(ids[0])?.skill || ''
   // Deck deltas are net changes. Only apply a printed shuffle / insertion
   // when the actual hand and deck counts agree with the whole effect.
@@ -133,18 +209,42 @@ function diffHand(before, after, action, catalog, old, deck) {
   return diff
 }
 
-function getChanges(frame, prev, side, action, catalog) {
+// When several countdown amulets tick together, equality of the old
+// and new numbers can be misleading (e.g. 1,1,2 → 1). Require a known
+// trigger, the full ordered remainder and the exact destruction count.
+function expiredAmulets(old, player, destroyed, action, hand, catalog) {
+  const expired = new Set()
+  for (const id of new Set(destroyed)) {
+    const copies = old.board.filter(c => c.cardId === id && c.countdown > 0)
+    if (copies.length < 2) continue
+    if (player.turnCount === old.turnCount) {
+      const spell = action?.kind === 'play' && !action.amulet &&
+        (action.accelerate || hand.left.some(c => c.name === action.source && c.type === 'spell'))
+      if (!spell || !catalog?.get(id)?.skill?.includes('自己使用法术时，本护符的倒计数-1。')) continue
+    }
+    const remaining = copies.filter(c => c.countdown > 1)
+    const actual = player.board.filter(c => c.cardId === id)
+    if (actual.length !== remaining.length || destroyed.filter(x => x === id).length !== copies.length - remaining.length ||
+        remaining.some((c, i) => c.countdown - 1 !== actual[i].countdown)) continue
+    for (const c of copies) if (c.countdown === 1) expired.add(c)
+  }
+  return expired
+}
+
+function getChanges(frame, prev, side, action, catalog, later) {
   const p = frame[side], old = prev?.[side] || p
   const cards = frame[side + 'Hand']
   const deck = p.deckCount - old.deckCount
-  const hand = diffHand(prev ? prev[side + 'Hand'] : cards, cards, action, catalog, old, deck)
+  const hand = diffHand(prev ? prev[side + 'Hand'] : cards, cards, action, catalog, old, deck, later)
   const overflow = p.handCount === 9 && old.handCount === 9 && cards.length === 9 &&
     !hand.arrived.length && !hand.left.length && deck === -1 && p.graveyardCount - old.graveyardCount === 1
   const destroyed = list(p.destroyedFollowerCardIds).slice(list(old.destroyedFollowerCardIds).length)
+  const expired = expiredAmulets(old, p, destroyed, action, hand, catalog)
   return {
     destroyed,
     life: p.life - old.life,
-    board: diffZone(old.board, p.board, destroyed),
+    lifeLimit: Number.isFinite(p.maxLife) && Number.isFinite(old.maxLife) ? p.maxLife - old.maxLife : 0,
+    board: diffZone(old.board, p.board, destroyed, expired, later),
     hand, overflow, deck,
     pp: p.pp - old.pp,
   }
@@ -173,6 +273,7 @@ export function makeReplay(game, catalog) {
   const turns = []
   const faceAttacks = SIDES.map(() => new Set())
   const endCounts = new WeakMap()
+  const actions = []
   const steps = frames.map((frame, i) => {
     const prev = frames[i - 1]
     // Snapshot 0 precedes the first action. A link with ?seq=0 means snapshot 1.
@@ -181,7 +282,7 @@ export function makeReplay(game, catalog) {
     const seat = log?.seat ?? (prev ? activeSeat(prev) : null)
     const desc = frame.description || log?.description || ''
     const step = { index: i, frame, prev, seat, logSeq: logSeq >= 0 ? logSeq : null, desc, type: log?.actionType }
-    const action = describe(step)
+    actions.push(describe(step))
     const label = turnLabel(frame)
     if (!i || label !== turns.at(-1).label) turns.push({ index: i, label })
     for (const side of SIDES) {
@@ -189,7 +290,19 @@ export function makeReplay(game, catalog) {
         if (c.name && c.cardId) names.set(c.name, c.cardId)
       }
     }
-    const changes = SIDES.map((side, i) => getChanges(frame, prev, side, prev && seat === i ? action : null, catalog))
+    return { ...step, turn: turns.length - 1 }
+  })
+  let later = new Map()
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i], { frame, prev, seat } = step
+    const sameTurn = prev && frame.turnCount === prev.turnCount && !opening(prev)
+    step.changes = SIDES.map((side, j) => getChanges(frame, prev, side,
+      prev && seat === j ? actions[i] : null, catalog, sameTurn ? later : null))
+    if (game.status !== 'playing') later = traceActions(step, actions[i], later, catalog)
+  }
+  for (const step of steps) {
+    const { frame, prev, seat, desc, changes } = step
+    const action = actions[step.index]
     if (prev && SIDES[seat]) {
       const actor = prev[SIDES[seat]]
       step.hitLeaderLastTurn = faceAttacks[seat].has(actor.turnCount - 1)
@@ -211,8 +324,7 @@ export function makeReplay(game, catalog) {
         })
       }
     }
-    return { ...step, turn: turns.length - 1, changes }
-  })
+  }
   return {
     game, steps, turns, names, hasHistory: history.length > 0,
     live: game.status === 'playing', last: steps.length - 1,

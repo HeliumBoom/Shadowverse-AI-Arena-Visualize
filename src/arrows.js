@@ -89,16 +89,18 @@ export function attachArrows(view) {
     from.classList.add('focus-source')
     const target = to.closest('.player') || to
     target.classList.add('focus-target', link.kind + '-target')
-    routes.push({ from, to, kind: link.kind, inferred: link.inferred })
+    routes.push({ from, to, kind: link.kind, inferred: link.inferred, link })
   }
   table.classList.toggle('aim', routes.length > 0)
   if (routes.length || unresolved) {
     const caption = table.querySelector('.ribbon')
     const badges = [...new Set(routes.map(r => r.kind))].map(kind => {
       const inferred = routes.some(r => r.kind === kind && r.inferred)
+      const discard = kind === 'effect' && routes.filter(r => r.kind === kind).every(r => r.link.to.exit === 'discard')
+      const label = discard ? '弃置' : labels[kind]
       const title = !inferred ? labels[kind] + '目标来自回放记录' : kind === 'random' ?
         '由能力和场面变化推断，不表示命中顺序或次数' : '根据场面变化推断，多个副本可行时取最靠左的一张'
-      return html`<span class="link-label ${kind}-label" title="${title}">${labels[kind]}${inferred ? '·推断' : ''}</span>`
+      return html`<span class="link-label ${kind}-label" title="${title}">${label}${inferred ? '·推断' : ''}</span>`
     })
     if (unresolved) badges.push(html`<span class="link-label random-label" title="多个来源可能同时生效，仅高亮受影响的牌"><span>目标推断·</span>来源不明</span>`)
     caption.querySelector('.ribbon-text').insertAdjacentHTML('beforebegin', html`<span class="link-labels">${badges}</span>`)
@@ -115,15 +117,13 @@ function rect(el, bounds) {
     left: x, right: x + r.width, top: y, bottom: y + r.height }
 }
 
-function anchor(el, bounds) {
-  const r = rect(el, bounds)
+function anchor(el, bounds, r = rect(el, bounds), hand = Boolean(el.closest('.hand'))) {
   const side = el.closest('.side')
   if (!side) return { ...r, cast: true }
   const dir = side.classList.contains('top') ? 1 : -1
   const plate = rect(side.querySelector('.player'), bounds)
   const field = rect(side.querySelector('.field'), bounds)
   const mobile = plate.right > field.x
-  const hand = Boolean(el.closest('.hand'))
   const leader = el.classList.contains('life')
   // For a hand, prefer a nearby empty lane to a long detour around the
   // entire field. A leader's life total always faces the outer gutter.
@@ -220,15 +220,19 @@ function route(a, b, middle) {
   return [...start, ...end.reverse()]
 }
 
-function arrow({ a, b, kind, inferred }, bounds, middle) {
+function shape(a, b, bounds, middle) {
   const points = route(a, b, middle)
   const [x, y] = points[0], [u, v] = points.at(-1)
   const [s, t] = points.at(-2)
   const angle = Math.atan2(v - t, u - s)
   const size = clamp(Math.min(bounds.height / 570, bounds.width / 790), .7, 1.2)
-  const head = `translate(${u} ${v}) rotate(${angle * 180 / Math.PI}) scale(${size})`
   points[points.length - 1] = [u - 5 * size * Math.cos(angle), v - 5 * size * Math.sin(angle)]
-  const d = rounded(points)
+  return { d: rounded(points), x, y, u, v, angle: angle * 180 / Math.PI, size }
+}
+
+function arrow({ a, b, kind, inferred }, bounds, middle) {
+  const { d, x, y, u, v, angle, size } = shape(a, b, bounds, middle)
+  const head = `translate(${u} ${v}) rotate(${angle}) scale(${size})`
   return html`<g class="${kind}-path ${inferred ? 'inferred' : ''}">
     <path class="outline" d="${d}"/><path class="beam" d="${d}"/>
     <circle cx="${x}" cy="${y}" r="${5 * size}"/>
@@ -248,4 +252,53 @@ export function drawArrows(table, routes) {
   table.insertAdjacentHTML('beforeend', html`<svg class="arrows" aria-hidden="true">
     ${pairs.map(p => arrow(p, bounds, middle))}
   </svg>`)
+}
+
+// During targeting, aim at the cards still occupying the old slots.
+// At cleanup the SVG reverts to its static, responsive result coordinates.
+export function stageArrows(view, before, run) {
+  const { table, routes, plan } = view
+  if (!routes.length) return
+  const bounds = table.getBoundingClientRect()
+  const middle = bounds.height / 2 + (table.querySelector('.ribbon.stacked') ? 11 : 0)
+  const groups = table.querySelectorAll('.arrows g')
+  const position = (el, p) => {
+    const box = !p.action && p.before && before.cards.get(p.before)
+    if (!box || plan.early.has(p.before)) return anchor(el, bounds)
+    const x = box.x - bounds.left, y = box.y - bounds.top
+    return anchor(el, bounds, { x, y, w: box.w, h: box.h,
+      left: x - box.w / 2, right: x + box.w / 2, top: y - box.h / 2, bottom: y + box.h / 2 },
+    p.zone === 'hand')
+  }
+  const shapes = routes.map(({ from, to, link }) =>
+    shape(position(from, link.from), position(to, link.to), bounds, middle))
+  groups.forEach((group, i) => {
+    const { d, x, y, u, v, angle, size } = shapes[i]
+    const beam = group.querySelector('.beam')
+    const tip = group.querySelector('.tip')
+    const paths = group.querySelectorAll('.beam,.outline')
+    const moving = beam.getAttribute('d') !== d
+    if (moving) {
+      const hold = (el, style) => run(el, 'aim-position', [style, style], plan.sort)
+      for (const path of paths) hold(path, { d: `path("${d}")` })
+      hold(group.querySelector('circle'), { cx: x + 'px', cy: y + 'px' })
+      hold(tip, { transform: `translate(${u}px, ${v}px) rotate(${angle}deg) scale(${size})` })
+    }
+    const delay = routes[i].kind === 'random' ? plan.randomAim : plan.aim
+    if (!group.classList.contains('inferred')) {
+      const length = beam.getTotalLength()
+      for (const path of paths) {
+        run(path, 'arrow', [{ strokeDasharray: length, strokeDashoffset: length },
+          { strokeDasharray: length, strokeDashoffset: 0 }], 235, delay)
+      }
+    } else {
+      run(beam, 'arrow', [{ strokeDashoffset: 26 }, { strokeDashoffset: 0 }], 255, delay)
+    }
+    run(group, 'reveal', [{ opacity: 0 }, { opacity: 1 }], 125, delay)
+    run(tip, 'tip', [{ opacity: 0 }, { opacity: 1 }], 95, delay + 120)
+    if (moving) {
+      run(group, 'retarget', [{ opacity: 1 }, { opacity: 0, offset: .24 },
+        { opacity: 0, offset: .72 }, { opacity: 1 }], 380, plan.sort - 95, 'none')
+    }
+  })
 }
