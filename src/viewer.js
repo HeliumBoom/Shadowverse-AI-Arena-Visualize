@@ -4,8 +4,8 @@ import { html, icon } from './html.js'
 import { compareTargets } from './compare.js'
 import { attachArrows, drawArrows } from './arrows.js'
 import { layout, moveCards, stopMotion } from './motion.js'
-import { imageUrl, loadCatalog } from './catalog.js'
-import { clamp, stepUrl, turnJump, SIDES, opening } from './replay.js'
+import { cardMeta, imageUrl, loadCatalog } from './catalog.js'
+import { clamp, makeReplay, stepUrl, turnJump, SIDES, opening } from './replay.js'
 import { describe, translator } from './actions.js'
 
 const compact = '(max-width: 1050px), (max-height: 575px)'
@@ -143,6 +143,9 @@ export class Viewer {
       this.loading = !done
       clearTimeout(this.cardsTimer)
       const refresh = () => {
+        // Some logs qualify hand targets by printed stats. Reconcile the
+        // snapshots again when the matching card set becomes available.
+        this.replay = makeReplay(this.replay.game, this.catalog)
         this.translate = translator(this.replay.names, this.catalog)
         this.updateStatus()
         this.renderHistory()
@@ -177,7 +180,7 @@ export class Viewer {
       for (const side of SIDES) {
         const cards = step.frame[side].board.concat(this.hidden ? [] : step.frame[side + 'Hand'])
         for (const card of cards) {
-          const src = imageUrl(this.catalog.get(card.cardId), card.isEvolved || card.isSuperEvolved)
+          const src = imageUrl(cardMeta(this.catalog, card), card.isEvolved || card.isSuperEvolved)
           if (!src || shown.has(src) || upcoming.has(src) || upcoming.size >= 2) continue
           const img = this.preload.get(src) || new Image()
           if (!img.src) {
@@ -204,7 +207,7 @@ export class Viewer {
     stopMotion(this.table)
     const before = transition && !this.comparing && !this.reduced.matches && !this.root.hidden &&
       step.prev && this.displayFrame === step.prev ? layout(this.table, step.prev, this.hidden) : null
-    this.action = describe(step, this.translate)
+    this.action = describe(step, this.translate, this.hidden)
     this.hidePeek()
     this.displayFrame = this.comparing ? step.prev : step.frame
     this.targets = compareTargets(step, this.action, this.catalog)

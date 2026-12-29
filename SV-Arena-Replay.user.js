@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SV AiRENA · 可视化对局回放
 // @namespace    https://sv-ai-arena.dev/userscripts/svwb-replay
-// @version      1.1.0
+// @version      1.2.0
 // @description  用官方简中卡图呈现双方场面、手牌和行动记录，支持移牌过渡、攻击与效果箭头、逐步回放和切回原版。
 // @match        https://sv-ai-arena.dev/*
 // @run-at       document-end
@@ -315,6 +315,11 @@ main { display: flex; min-height: 0; position: relative; }
 .wounded { background: #9b2435; color: #ffded6; }
 .rise { color: #acffc5; }
 .loss { background: #a13148; border-color: #ffaaaa; border-radius: 50%; left: 50%; top: 37%; width: 28%; transform: translate(-50%, -50%); font-size: clamp(12px,2.5cqw,22px); }
+.limit-loss {
+  position: absolute; top: 36%; left: 50%; transform: translate(-50%, -50%);
+  background: #392458ed; color: #f6e5ff; font-size: clamp(9px, 1.6cqw, 15px); font-weight: 700;
+  white-space: nowrap; padding: 2px 4px; border: 1px solid #c599eb; border-radius: 6px;
+}
 .evo-tag, .amulet-tag, .used, .new-tag, .boost {
   display: flex; align-items: center; position: absolute;
   top: 4%; padding: 2px 5px; border-radius: 5px;
@@ -326,7 +331,12 @@ main { display: flex; min-height: 0; position: relative; }
 .amulet-tag { color: #103646; background: #a0e0ff; }
 .used { right: 4%; background: #101923cf; color: #d8e5ee; }
 .new-tag { right: 4%; color: #0b1b22; background: var(--seat); }
-.boost { top: auto; bottom: 25%; right: 3%; color: #c6b9ff; background: #1f1747bf; }
+.in-hand { container-type: inline-size; }
+.boost {
+  position: static; align-self: flex-end; white-space: nowrap; line-height: 1.1;
+  color: #e0d7ff; background: #271e53e8; font-size: clamp(9px, 14cqw, 13px);
+}
+.leaving .used { top: calc(4% + 25px); }
 .in-hand, .back {
   width: min(calc((100cqw - 4px) / var(--count) - clamp(4px,.55vw,12px)), 66cqh, 121px);
   border-radius: clamp(5px, .5vw, 9px);
@@ -335,12 +345,12 @@ main { display: flex; min-height: 0; position: relative; }
 .in-hand .piece-info { bottom: 5%; }
 .in-hand .card-name {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
-  white-space: normal; font-size: clamp(10px, min(1.38cqw, 10.5cqh), 14px); text-wrap: balance;
+  white-space: normal; font-size: clamp(10px, 16cqw, 14px); text-wrap: balance;
 }
 .cost {
   top: -3%; left: -4%; border-radius: 50%; width: 32%; min-width: 17px;
   background: #17583c; border-color: #87d69e;
-  font-size: clamp(11px, min(1.94cqw,14.2cqh),20px);
+  font-size: clamp(11px, 21cqw, 20px);
 }
 .reduced { background: #0a6e59; color: #96ffcc; }
 .in-hand .new-tag { font-size: 10px; padding: 1px 4px; }
@@ -364,11 +374,11 @@ main { display: flex; min-height: 0; position: relative; }
 .opening .in-hand .placeholder, .full-art .placeholder {
   inset: 13% 13% 15% 15%; background: none;
 }
-.opening .in-hand .cost { top: 6%; left: 1%; width: 24%; font-size: clamp(14px, 2.55cqw, 28px); }
+.opening .in-hand .cost { top: 6%; left: 1%; width: 24%; font-size: clamp(14px, 14cqw, 28px); }
 
 .opening .in-hand .piece-info { left: 0; right: 0; bottom: 0; }
 .opening .card-name {
-  display: block; white-space: nowrap; font-size: clamp(11px, 1.7cqw, 16px);
+  display: block; white-space: nowrap; font-size: clamp(11px, 11cqw, 16px);
 }
 .opening .in-hand:hover .card-name { color: var(--gold); }
 .opening .in-hand.fresh .new-tag { right: 0; top: 0; font-size: 12px; }
@@ -381,6 +391,7 @@ main { display: flex; min-height: 0; position: relative; }
 .line::before { content: ''; position: absolute; right: 1px; top: -2px; background: #c6d5dd7a; width: 5px; height: 5px; transform: rotate(45deg); }
 .line:last-child { transform: scaleX(-1); }
 .ribbon-text { white-space: nowrap; overflow: hidden; max-width: 65%; }
+.inference-note { color: #f6d396; font-size: .85em; white-space: nowrap; }
 .ribbon .actor, .result, .life-change { white-space: nowrap; }
 .ribbon .actor { color: var(--seat); font-size: .86em; }
 .ribbon > .icon { color: var(--seat); }
@@ -675,6 +686,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
   .in-hand .card-name { -webkit-line-clamp: 1; font-size: 9px; }
   .opening .in-hand .card-name { font-size: 10px; }
   .on-field { border-width: 1px; }
+  .on-field:not(.amulet) .piece-info { bottom: max(16%, 16px); }
   .atk, .def { min-width: 18px; border-width: 1px; }
   .cost { border-width: 1px; min-width: 15px; }
   .result { gap: 3px; font-size: 11px; }
@@ -772,7 +784,9 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
 @media (max-width: 640px) {
   header .brand b { display: none; }
   .status { max-width: 68px; }
-  .gone { padding: 1px 2px; font-size: 9px; }
+  .gone { padding: 1px 2px; font-size: 9px; line-height: 1.3; }
+  .leaving .used { top: calc(4% + 16px); }
+  .leaving .used svg { width: 12px; height: 12px; }
   .in-hand .gone { font-size: 0; padding: 0; width: 6px; height: 6px; border-radius: 50%; }
 }
 @media (max-width: 380px) {
@@ -802,7 +816,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
 }
 .link-label::before { content: ''; width: 12px; border-top: 2px solid currentColor; }
 .link-label.random-label::before { border-top-style: dashed; }
-.tiny .link-label::before { display: none; }
+.tiny .link-label::before, .tiny .random-label:not(:only-child) span { display: none; }
 .attack-path, .attack-label { color: #ffcf74; }
 .effect-path, .effect-label { color: #66e7fc; }
 .random-path, .random-label { color: #dab0ff; }
@@ -836,7 +850,12 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
   flex: none; width: min(calc((100cqw - 4px) / var(--count) - clamp(4px,.55vw,12px)), 66cqh, 121px);
   aspect-ratio: .79; border-radius: 6px;
 }
-.departed b { font-size: clamp(10px, 1.7cqw, 15px); }
+.departed b { white-space: nowrap; font-size: clamp(10px, 1.7cqw, 15px); }
+.departed em { font-style: normal; }
+.hand > .departed { container-type: inline-size; }
+@container (max-width: 46px) {
+  .hand .departed em { display: none; }
+}
 .departed span {
   width: 92%; color: #cbd7e2; font-size: clamp(10px, 1.4cqw, 14px); line-height: 1.25;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-wrap: balance;
@@ -857,6 +876,17 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
   .hand .departed span { -webkit-line-clamp: 1; }
   .hand .departed { line-height: 1.1; }
 }
+@container (max-width: 58px) {
+  .in-hand .gone, .in-hand .new-tag {
+    font-size: 0; padding: 0; width: 6px; height: 6px; border-radius: 50%;
+  }
+  .in-hand .card-name { -webkit-line-clamp: 1; }
+  .in-hand .boost { font-size: 9px; padding: 1px 2px; }
+}
+@container (max-width: 40px) {
+  .boost span { display: none; }
+  .in-hand .boost { padding: 1px; }
+}
 .official { display: inline-flex; gap: 6px; align-items: center; margin-top: 14px; font-size: 13px; }
 .peek .official { display: none; }
 
@@ -864,6 +894,13 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
   position: absolute; z-index: 3; pointer-events: none;
   border-radius: 9px; border: 1px solid #ccdbe580;
   background: #1e3345; box-shadow: 0 8px 20px #030b1466;
+}
+
+.motion-exit.anonymous-back {
+  border: 2px solid #e8cb8a;
+  background: repeating-linear-gradient(45deg, #688ba522 0 2px, transparent 2px 7px),
+    radial-gradient(ellipse at center, #55789a 0 20%, #ceb98c 21% 24%, #233954 27% 100%);
+  box-shadow: inset 0 0 0 3px #101d31, 0 5px 15px #030b1466;
 }
 `;
 
@@ -944,6 +981,146 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     ${icon(symbol)}${label && html`<span>${label}</span>`}</button>`;
   }
 
+  // src/actions.js
+  var verbs = [
+    ["をエンハンスでプレイ", "爆能强化", "play"],
+    ["をアクセラレートでプレイ", "激奏", "play"],
+    ["をアミュレットとしてプレイ", "结晶", "play"],
+    ["を結晶でプレイ", "结晶", "play"],
+    ["をプレイ", "使用", "play"],
+    ["を超進化", "超进化", "super"],
+    ["を進化", "进化", "evolve"],
+    ["をアクト", "启动", "act"],
+    ["を融合", "融合", "fuse"]
+  ];
+  function translator(names, catalog) {
+    const translations = /* @__PURE__ */ new Map();
+    for (const [jp, id] of names) {
+      const cn = catalog.get(id)?.name;
+      if (cn) translations.set(jp, cn);
+    }
+    const pattern = [...translations.keys()].sort((a, b) => b.length - a.length).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+    const regex = pattern ? new RegExp(pattern, "g") : null;
+    return (text) => regex ? String(text).replace(regex, (jp) => translations.get(jp)) : String(text);
+  }
+  function explanation(raw, translate) {
+    return translate(raw).replaceAll("エクストラPP使用", "使用额外 PP").replaceAll("対象：敵『", "目标为敌方「").replaceAll("対象：自陣『", "目标为己方「").replaceAll("自陣『", "己方「").replaceAll("敵『", "敌方「").replaceAll("』を破壊", "」破坏").replaceAll("相手の場のフォロワーからランダム", "敌方战场上随机 ").replace(/(\d+)枚に(\d+)ダメージ/g, "$1 名随从受到 $2 点伤害").replaceAll("対象：相手リーダー", "目标为敌方主战者").replaceAll("対象：自分リーダー", "目标为己方主战者").replace(/『([^』]+)』を捨てる/g, "弃置「$1」").replace(/『([^』]+)』をデッキに戻す/g, "将「$1」放回牌组").replaceAll("』", "」").replaceAll("『", "「").replaceAll("手札のカードを選択", "选择手牌").replace(/[(（]コスト(\d+)[)）]/g, "（$1费）").replace(/[(（]カウント(?:ダウン)?\s*(\d+)[)）]/g, "（倒计数 $1）").replaceAll("モード", "模式 ").replaceAll("相手の場のフォロワーすべてを", "敌方所有随从 ").replaceAll("自分の場のフォロワーすべてを", "己方所有随从 ").replaceAll("場の他のフォロワーすべてを消滅", "使场上其他所有随从消失").replace(/相手の場のフォロワーすべてに(\d+)ダメージ/g, "对敌方所有随从造成 $1 点伤害").replace(/自分の場の土の印を\+(\d+)する/g, "己方土之印 +$1").replace(/【土の秘術_(\d+)】/g, "【土之秘术 $1】").replace(/【リアニメイト_(\d+)】を行う/g, "发动【亡者召还 $1】").replaceAll("これは守護を持つ", "获得守护").replaceAll("これは疾走を持つ", "获得疾驰").replace(/(相手|自分)のリーダーに(\d+)ダメージ/g, (_, side, n) => `对${side === "相手" ? "敌方" : "己方"}主战者造成 ${n} 点伤害`).replace(/自分のリーダーを(\d+)回復/g, "己方主战者回复 $1 点生命").replace(/自分のEPを(\d+)回復/g, "回复 $1 点进化点").replace(/自分のデッキから(\d+)枚を引く/g, "抽 $1 张牌").replace(/自分は「クレスト：([^」]+)」を持つ/g, "获得「纹章：$1」").replace(/「([^」]+)」(\d+)枚を自分の場に出す/g, "召唤 $2 个「$1」").replace(/「([^」]+)」(\d+)枚を自分の手札に加える/g, "将 $2 张「$1」加入手牌").replace(/手札の「([^」]+)」を/g, "使手牌中的「$1」").replace(/(\d+)枚の手札を捨てる/g, "弃置 $1 张手牌").replaceAll("・", "，").replaceAll("、", "，");
+  }
+  function namedCard(text) {
+    const cost = text.match(/[（(]コスト\s*(\d+)[)）]$/);
+    if (cost) return { name: text.slice(0, cost.index), cost: Number(cost[1]) };
+    const m = text.match(/[（(](?:(\d+)\/(\d+)|カウント(?:ダウン)?\s*(\d+))[)）]$/);
+    if (!m) return { name: text };
+    return { name: text.slice(0, m.index), ...m[3] != null ? { countdown: Number(m[3]) } : { attack: Number(m[1]), defense: Number(m[2]) } };
+  }
+  function matches(card, ref, catalog) {
+    if (card.name !== ref.name) return false;
+    if (ref.cost != null && ref.cost !== card.cost) return false;
+    if (ref.countdown != null && ref.countdown !== card.countdown) return false;
+    if (ref.attack == null) return true;
+    if (ref.zone !== "hand" || card.attack != null) {
+      return ref.attack === card.attack && ref.defense === card.defense;
+    }
+    const meta = catalog?.get(card.cardId);
+    if (!meta) return true;
+    return ref.attack === meta.atk + (card.atkMod || 0) && ref.defense === meta.life + (card.defMod || 0);
+  }
+  function effectTargets(raw) {
+    const refs = [];
+    for (const m of raw.matchAll(/(相手の手札|自分の手札|手札|敵|相手の場|自陣|味方|自分の場)(?:の)?『([^』]+)』/g)) {
+      refs.push({
+        zone: m[1].includes("手札") ? "hand" : "board",
+        enemy: /^(相手|敵)/.test(m[1]),
+        ...namedCard(m[2])
+      });
+    }
+    for (const m of raw.matchAll(/対象[：:](相手|自分|敵|味方)(?:の)?リーダー/g)) {
+      refs.push({ zone: "leader", enemy: /^(相手|敵)/.test(m[1]) });
+    }
+    for (const m of raw.matchAll(/(?:^|[、，])『([^』]+)』を(捨てる|デッキに戻す|融合する)/g)) {
+      const exit = m[2] === "デッキに戻す" ? "deck" : m[2] === "捨てる" ? "discard" : "fuse";
+      refs.push({ zone: "hand", enemy: false, exit, ...namedCard(m[1]) });
+    }
+    return refs;
+  }
+  function describe(step, translate = String, hidden = false) {
+    const { desc, type, logSeq, seat } = step;
+    if (logSeq == null) return { kind: "start", text: "对局开始 · 抽取起始手牌" };
+    if (type === "mulligan" || /マリガン|全キープ/.test(desc)) {
+      const n = desc.match(/(\d+)\s*枚/)?.[1];
+      const count = desc.includes("全キープ") ? 0 : n == null ? null : Number(n);
+      return { kind: "swap", count, text: count === 0 ? "保留全部手牌" : count ? `更换 ${count} 张手牌` : "起手换牌" };
+    }
+    if (type === "end_turn" || desc.endsWith("がターン終了")) {
+      return { kind: "end", text: "结束回合" };
+    }
+    if (type === "resign" || desc.includes("リタイア")) return { kind: "end", text: "认输" };
+    const parts = desc.match(/^(.*?)(?:（(.+)）)?$/);
+    const title = parts?.[1] || desc;
+    const rawDetail = parts?.[2] || "";
+    const conceal = hidden && /手札|を捨てる|をデッキに戻す|を融合する/.test(rawDetail);
+    const detail = explanation(conceal ? rawDetail.split("、").filter((s) => !/手札|を捨てる|をデッキに戻す|を融合する/.test(s)).join("、") : rawDetail, translate);
+    if (title.endsWith("を攻撃")) {
+      const line = title.slice(0, -3);
+      const attackers = step.prev?.[seat === 1 ? "second" : "first"]?.board || [];
+      const sourceName = attackers.map((c) => c.name).filter(Boolean).sort((a, b) => b.length - a.length).find((n) => line.startsWith(n + "で") || line.startsWith(n + "("));
+      const pos = line.indexOf("で", sourceName?.length || 0);
+      if (pos > 0) {
+        const origin = namedCard(line.slice(0, pos));
+        const source = origin.name;
+        const victim = namedCard(line.slice(pos + 1));
+        const target = victim.name;
+        const leader = /^(?:相手の?)?リーダー$/.test(target);
+        const refs = [{ ...victim, zone: leader ? "leader" : "board", enemy: true }];
+        const dest = leader ? "主战者" : translate(target);
+        return { kind: "attack", source, target, leader, origin, refs, detail, text: `${translate(source)} → ${dest}` };
+      }
+    }
+    if (title.endsWith("を融合")) {
+      const pair = title.slice(0, -3);
+      const hand = step.prev?.[seat === 1 ? "secondHand" : "firstHand"] || [];
+      const recipient = hand.map((c) => c.name).filter((n) => n && pair.startsWith(n + "に")).sort((a, b) => b.length - a.length)[0];
+      const pos = recipient?.length ?? pair.lastIndexOf("に");
+      if (pos > 0) {
+        const origin = namedCard(pair.slice(0, pos));
+        const material = namedCard(pair.slice(pos + 1));
+        const refs = [{ zone: "hand", enemy: false, exit: "fuse", ...material }];
+        return {
+          kind: "fuse",
+          source: origin.name,
+          origin,
+          refs,
+          detail,
+          text: hidden ? "融合手牌" : `融合 ${translate(material.name)} → ${translate(origin.name)}`
+        };
+      }
+    }
+    for (const [suffix, label, kind] of verbs) {
+      if (!title.endsWith(suffix)) continue;
+      const origin = namedCard(title.slice(0, -suffix.length));
+      if (kind === "play") origin.zone = "hand";
+      const source = origin.name;
+      const raw = rawDetail;
+      const refs = effectTargets(raw);
+      const target = refs.find((ref) => ref.zone === "board")?.name;
+      const leader = refs.some((ref) => ref.zone === "leader");
+      const cost = origin.cost == null ? "" : `（${origin.cost}费）`;
+      return {
+        kind,
+        source,
+        target,
+        leader,
+        origin,
+        refs,
+        raw,
+        detail,
+        amulet: label === "结晶",
+        text: `${label} ${translate(source)}${cost}`
+      };
+    }
+    return { kind: "other", text: translate(title) || "场面更新", detail };
+  }
+
   // src/replay.js
   var SIDES = ["first", "second"];
   var SEATS = ["先手", "后手"];
@@ -991,6 +1168,8 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     "潜伏": "潜行",
     "強制対象": "强制目标",
     "指定攻撃": "指定攻击",
+    "場を離れるとき消滅": "离场时消失",
+    "2回攻撃": "可攻击两次",
     "攻撃不能": "无法攻击",
     "破壊耐性": "破坏抗性",
     "ダメージ耐性": "伤害抗性"
@@ -998,55 +1177,106 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
   function keywords(card) {
     return String(card.keywords || "").trim().split(/\s+/).filter(Boolean).map((k) => KEYWORDS[k] || k);
   }
-  function diffZone(before, after) {
-    const pairs = [];
-    before.forEach((a, i) => after.forEach((b, j) => {
-      if (a.cardId !== b.cardId) return;
-      const different = [
-        "type",
-        "isEvolved",
-        "isSuperEvolved",
-        "cost",
-        "attack",
-        "defense",
-        "keywords",
-        "attacksThisTurn",
-        "actedThisTurn",
-        "boosts",
-        "countdown"
-      ].reduce((n, k) => n + Number(a[k] !== b[k]), 0);
-      pairs.push({ i, j, score: different * 20 + Math.abs(i - j) });
-    }));
-    const used = /* @__PURE__ */ new Set();
-    const previous = /* @__PURE__ */ new Map();
-    for (const { i, j } of pairs.sort((x, y) => x.score - y.score)) {
-      if (used.has(i) || previous.has(j)) continue;
-      used.add(i);
-      previous.set(j, before[i]);
+  var traits = [
+    "isEvolved",
+    "isSuperEvolved",
+    "cost",
+    "attack",
+    "defense",
+    "keywords",
+    "attacksThisTurn",
+    "actedThisTurn",
+    "boosts",
+    "countdown",
+    "atkMod",
+    "defMod",
+    "fused"
+  ];
+  function diffZone(before, after, removedIds = [], forced = /* @__PURE__ */ new Set()) {
+    const remaining = /* @__PURE__ */ new Map();
+    for (const { cardId } of before) remaining.set(cardId, (remaining.get(cardId) || 0) + 1);
+    for (const id of removedIds) remaining.set(id, (remaining.get(id) || 0) - 1);
+    const eligible = after.map(({ cardId }) => {
+      const count = remaining.get(cardId) || 0;
+      if (count <= 0) return false;
+      remaining.set(cardId, count - 1);
+      return true;
+    });
+    const n = before.length, m = after.length;
+    const scores = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
+    const match = (i2, j2) => {
+      const a = before[i2], b = after[j2];
+      if (!eligible[j2] || forced.has(a) || a.cardId !== b.cardId || a.type !== b.type) return -1;
+      const penalty = traits.reduce((cost, k) => cost + Number(a[k] !== b[k]), 0);
+      return scores[i2 + 1][j2 + 1] + 1 + traits.length * Math.min(n, m) - penalty;
+    };
+    for (let i2 = n - 1; i2 >= 0; i2--) {
+      for (let j2 = m - 1; j2 >= 0; j2--) {
+        scores[i2][j2] = Math.max(match(i2, j2), scores[i2 + 1][j2], scores[i2][j2 + 1]);
+      }
+    }
+    const previous = /* @__PURE__ */ new Map(), left = [], ambiguous = /* @__PURE__ */ new Set();
+    let i = 0, j = 0;
+    while (i < n && j < m) {
+      const best = scores[i][j];
+      if (scores[i + 1][j] === best) {
+        if (match(i, j) === best) ambiguous.add(before[i]);
+        left.push(before[i++]);
+      } else if (match(i, j) === best) {
+        previous.set(j++, before[i++]);
+      } else j++;
     }
     return {
       previous,
-      arrived: after.filter((_, j) => !previous.has(j)),
-      left: before.filter((_, i) => !used.has(i))
+      left: left.concat(before.slice(i)),
+      ambiguous,
+      arrived: after.filter((_, k) => !previous.has(k))
     };
   }
-  function diffHand(before, after, played) {
-    const candidates = played ? before.filter((c) => c.name === played) : [];
-    if (candidates.length !== 1) return diffZone(before, after);
-    const original = candidates[0];
-    const diff = diffZone(before.filter((c) => c !== original), after);
-    diff.left.push(original);
+  function diffHand(before, after, action, catalog, old, deck) {
+    const exits = (action?.refs || []).filter((r) => r.exit && !r.enemy);
+    if (action?.kind === "play") exits.unshift(action.origin);
+    const ids = [], forced = /* @__PURE__ */ new Set();
+    for (const ref of exits) {
+      const options = before.filter((c) => matches(c, ref, catalog));
+      if (!options.length) continue;
+      ids.push(options[0].cardId);
+      if (options.length === 1) forced.add(options[0]);
+    }
+    const diff = diffZone(before, after, ids, forced);
+    if (action?.kind === "swap" && action.count != null) {
+      diff.unconfirmed = /* @__PURE__ */ new Set();
+      for (const card of diff.arrived) {
+        const same = diff.left.find((c) => c.cardId === card.cardId && !diff.unconfirmed.has(c));
+        if (same) diff.unconfirmed.add(same).add(card);
+      }
+      diff.anonymous = Math.max(0, action.count - diff.arrived.length + diff.unconfirmed.size / 2);
+    }
+    if (action?.kind !== "play" || action.amulet) return diff;
+    const skill = catalog?.get(ids[0])?.skill || "";
+    const redraw = skill.match(/【入场曲】使自己的所有手牌返回牌组。抽取(\d+)张卡牌/);
+    if (redraw && after.length === Number(redraw[1]) && deck === before.length - 1 - after.length) {
+      return { ...diffZone(before, []), arrived: after, redraw: true };
+    }
+    const insert = skill.match(/将(\d+)张『[^』]+』加入牌组。(若为【觉醒】，则)?抽取(\d+)张卡牌/);
+    if (insert && (!insert[2] || old.maxPp >= 7) && diff.arrived.length === Number(insert[3]) && deck === Number(insert[1]) - Number(insert[3])) diff.inserted = Number(insert[1]);
     return diff;
   }
-  function getChanges(frame, prev, side, played) {
+  function getChanges(frame, prev, side, action, catalog) {
     const p = frame[side], old = prev?.[side] || p;
-    const hand = frame[side + "Hand"];
+    const cards = frame[side + "Hand"];
+    const deck = p.deckCount - old.deckCount;
+    const hand = diffHand(prev ? prev[side + "Hand"] : cards, cards, action, catalog, old, deck);
+    const overflow = p.handCount === 9 && old.handCount === 9 && cards.length === 9 && !hand.arrived.length && !hand.left.length && deck === -1 && p.graveyardCount - old.graveyardCount === 1;
+    const destroyed = list(p.destroyedFollowerCardIds).slice(list(old.destroyedFollowerCardIds).length);
     return {
+      destroyed,
       life: p.life - old.life,
-      board: diffZone(old.board, p.board),
-      hand: diffHand(prev ? prev[side + "Hand"] : hand, hand, played),
-      pp: p.pp - old.pp,
-      deck: p.deckCount - old.deckCount
+      board: diffZone(old.board, p.board, destroyed),
+      hand,
+      overflow,
+      deck,
+      pp: p.pp - old.pp
     };
   }
   function normalizeFrame(frame, revealed) {
@@ -1060,7 +1290,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     }
     return clean;
   }
-  function makeReplay(game) {
+  function makeReplay(game, catalog) {
     const history2 = list(game?.replayFrames);
     const source = history2.length ? history2 : game?.current ? [game.current] : [];
     if (!source.length) throw Error("网站暂未提供可用的场面快照。");
@@ -1068,13 +1298,16 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     const frames = source.map((f) => normalizeFrame(f, game.handsRevealed === true));
     const names = /* @__PURE__ */ new Map();
     const turns = [];
+    const faceAttacks = SIDES.map(() => /* @__PURE__ */ new Set());
+    const endCounts = /* @__PURE__ */ new WeakMap();
     const steps = frames.map((frame, i) => {
       const prev = frames[i - 1];
       const logSeq = (frame.seq ?? i) - 1;
       const log = logs.get(logSeq);
       const seat = log?.seat ?? (prev ? activeSeat(prev) : null);
       const desc = frame.description || log?.description || "";
-      const played = desc.match(/^(.+?)を(?:(?:エンハンス|アクセラレート|結晶)で)?プレイ(?:（|$)/)?.[1];
+      const step = { index: i, frame, prev, seat, logSeq: logSeq >= 0 ? logSeq : null, desc, type: log?.actionType };
+      const action = describe(step);
       const label = turnLabel(frame);
       if (!i || label !== turns.at(-1).label) turns.push({ index: i, label });
       for (const side of SIDES) {
@@ -1082,17 +1315,26 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
           if (c.name && c.cardId) names.set(c.name, c.cardId);
         }
       }
-      return {
-        index: i,
-        frame,
-        prev,
-        seat,
-        logSeq: logSeq >= 0 ? logSeq : null,
-        desc,
-        type: log?.actionType,
-        turn: turns.length - 1,
-        changes: SIDES.map((side, i2) => getChanges(frame, prev, side, prev && seat === i2 ? played : null))
-      };
+      const changes = SIDES.map((side, i2) => getChanges(frame, prev, side, prev && seat === i2 ? action : null, catalog));
+      if (prev && SIDES[seat]) {
+        const actor = prev[SIDES[seat]];
+        step.hitLeaderLastTurn = faceAttacks[seat].has(actor.turnCount - 1);
+        if (action.kind === "attack" && action.leader) faceAttacks[seat].add(actor.turnCount);
+        if (step.type === "end_turn" || desc.endsWith("がターン終了")) {
+          step.endStages = /* @__PURE__ */ new Map();
+          for (const card of actor.board) {
+            if (endCounts.has(card)) step.endStages.set(card, endCounts.get(card) + 1);
+          }
+        }
+        for (const [i2, side] of SIDES.entries()) {
+          frame[side].board.forEach((card, j) => {
+            const old = changes[i2].board.previous.get(j);
+            if (!old) endCounts.set(card, 0);
+            else if (endCounts.has(old)) endCounts.set(card, step.endStages?.get(old) ?? endCounts.get(old));
+          });
+        }
+      }
+      return { ...step, turn: turns.length - 1, changes };
     });
     return {
       game,
@@ -1120,95 +1362,6 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     if (game.winnerSeat === 0 || game.winnerSeat === 1) return SEATS[game.winnerSeat] + "获胜";
     return game.turnCount >= 80 ? "双方落败" : "平局";
   }
-
-  // src/actions.js
-  var verbs = [
-    ["をエンハンスでプレイ", "爆能强化", "play"],
-    ["をアクセラレートでプレイ", "激奏", "play"],
-    ["を結晶でプレイ", "结晶", "play"],
-    ["をプレイ", "使用", "play"],
-    ["を超進化", "超进化", "super"],
-    ["を進化", "进化", "evolve"],
-    ["をアクト", "启动", "act"],
-    ["を融合", "融合", "fuse"]
-  ];
-  function translator(names, catalog) {
-    const translations = /* @__PURE__ */ new Map();
-    for (const [jp, id] of names) {
-      const cn = catalog.get(id)?.name;
-      if (cn) translations.set(jp, cn);
-    }
-    const pattern = [...translations.keys()].sort((a, b) => b.length - a.length).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-    const regex = pattern ? new RegExp(pattern, "g") : null;
-    return (text) => regex ? String(text).replace(regex, (jp) => translations.get(jp)) : String(text);
-  }
-  function explanation(raw, translate) {
-    return translate(raw).replaceAll("エクストラPP使用", "使用额外 PP").replaceAll("対象：敵『", "目标为敌方「").replaceAll("対象：自陣『", "目标为己方「").replaceAll("自陣『", "己方「").replaceAll("敵『", "敌方「").replaceAll("』を破壊", "」破坏").replaceAll("相手の場のフォロワーからランダム", "敌方战场上随机 ").replace(/(\d+)枚に(\d+)ダメージ/g, "$1 名随从受到 $2 点伤害").replaceAll("対象：相手リーダー", "目标为敌方主战者").replaceAll("対象：自分リーダー", "目标为己方主战者").replace(/『([^』]+)』を捨てる/g, "弃置「$1」").replace(/『([^』]+)』をデッキに戻す/g, "将「$1」放回牌组").replaceAll("』", "」").replaceAll("『", "「").replaceAll("手札のカードを選択", "选择手牌").replaceAll("モード", "模式 ").replaceAll("相手の場のフォロワーすべてを", "敌方所有随从 ").replaceAll("自分のデッキから1枚を引く・自分のリーダーを3回復", "抽 1 张牌，己方主战者回复 3 点生命").replaceAll("、", "，");
-  }
-  function namedCard(text) {
-    const m = text.match(/[（(](?:(\d+)\/(\d+)|カウント(?:ダウン)?\s*(\d+))[)）]$/);
-    if (!m) return { name: text };
-    return { name: text.slice(0, m.index), ...m[3] != null ? { countdown: Number(m[3]) } : { attack: Number(m[1]), defense: Number(m[2]) } };
-  }
-  function effectTargets(raw) {
-    const refs = [];
-    for (const m of raw.matchAll(/(相手の手札|自分の手札|手札|敵|相手の場|自陣|味方|自分の場)(?:の)?『([^』]+)』/g)) {
-      refs.push({
-        zone: m[1].includes("手札") ? "hand" : "board",
-        enemy: /^(相手|敵)/.test(m[1]),
-        ...namedCard(m[2])
-      });
-    }
-    for (const m of raw.matchAll(/対象[：:](相手|自分|敵|味方)(?:の)?リーダー/g)) {
-      refs.push({ zone: "leader", enemy: /^(相手|敵)/.test(m[1]) });
-    }
-    for (const m of raw.matchAll(/(?:^|[、，])『([^』]+)』を(?:捨てる|デッキに戻す|融合する)/g)) {
-      refs.push({ zone: "hand", enemy: false, ...namedCard(m[1]) });
-    }
-    return refs;
-  }
-  function describe(step, translate = String) {
-    const { desc, type, logSeq, seat } = step;
-    if (logSeq == null) return { kind: "start", text: "对局开始 · 抽取起始手牌" };
-    if (type === "mulligan" || desc.includes("マリガン")) {
-      const count = desc.match(/(\d+)\s*枚/)?.[1];
-      return { kind: "swap", text: count === "0" ? "保留全部手牌" : count ? `更换 ${count} 张手牌` : "起手换牌" };
-    }
-    if (type === "end_turn" || desc.endsWith("がターン終了")) {
-      return { kind: "end", text: "结束回合" };
-    }
-    if (type === "resign" || desc.includes("リタイア")) return { kind: "end", text: "认输" };
-    const parts = desc.match(/^(.*?)(?:（(.+)）)?$/);
-    const title = parts?.[1] || desc;
-    const detail = explanation(parts?.[2] || "", translate);
-    if (title.endsWith("を攻撃")) {
-      const line = title.slice(0, -3);
-      const attackers = step.prev?.[SIDES[seat]]?.board || [];
-      const sourceName = attackers.map((c) => c.name).filter(Boolean).sort((a, b) => b.length - a.length).find((n) => line.startsWith(n + "で") || line.startsWith(n + "("));
-      const pos = line.indexOf("で", sourceName?.length || 0);
-      if (pos > 0) {
-        const origin = namedCard(line.slice(0, pos));
-        const source = origin.name;
-        const victim = namedCard(line.slice(pos + 1));
-        const target = victim.name;
-        const leader = /^(?:相手の?)?リーダー$/.test(target);
-        const refs = [{ ...victim, zone: leader ? "leader" : "board", enemy: true }];
-        const dest = leader ? "主战者" : translate(target);
-        return { kind: "attack", source, target, leader, origin, refs, detail, text: `${translate(source)} → ${dest}` };
-      }
-    }
-    for (const [suffix, label, kind] of verbs) {
-      if (!title.endsWith(suffix)) continue;
-      const origin = namedCard(title.slice(0, -suffix.length));
-      const source = origin.name;
-      const raw = parts?.[2] || "";
-      const refs = effectTargets(raw);
-      const target = refs.find((ref) => ref.zone === "board")?.name;
-      const leader = refs.some((ref) => ref.zone === "leader");
-      return { kind, source, target, leader, origin, refs, raw, detail, text: `${label} ${translate(source)}` };
-    }
-    return { kind: "other", text: translate(title) || "场面更新", detail };
-  }
   function changeSummary(step, translate, showHand) {
     if (!step.prev) return [];
     const summary = [];
@@ -1217,10 +1370,13 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       for (const c of cards) counts.set(c.name, (counts.get(c.name) || 0) + 1);
       return [...counts].map(([name, n]) => translate(name) + (n > 1 ? " ×" + n : "")).join("、");
     };
-    for (const [i, { board, hand }] of step.changes.entries()) {
+    for (const [i, { board, hand, overflow }] of step.changes.entries()) {
+      if (overflow) summary.push(`${SEATS[i]}手牌已满 · 爆牌 1 张（推断）`);
+      if (showHand && hand.anonymous) summary.push(`${SEATS[i]}另换 ${hand.anonymous} 张 · 牌名不明`);
       if (board.arrived.length) summary.push(`${SEATS[i]}入场 · ${names(board.arrived)}`);
       if (board.left.length) summary.push(`${SEATS[i]}离场 · ${names(board.left)}`);
-      if (showHand && hand.arrived.length) summary.push(`${SEATS[i]}入手 · ${names(hand.arrived)}`);
+      const known = hand.arrived.filter((c) => !hand.unconfirmed?.has(c));
+      if (showHand && known.length) summary.push(`${SEATS[i]}入手 · ${names(known)}`);
     }
     return summary;
   }
@@ -1294,11 +1450,11 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
   </dialog>
   <div class="toast" role="status" hidden></div>`;
   }
-  function entry(step, action, detail, jump) {
+  function entry(step, action, detail, jump, hidden) {
     const { index, logSeq, seat, desc, changes } = step;
     const meta = [action.detail, ...detail].filter(Boolean);
     return html`<button type="button" class="entry seat-${seat ?? "none"}"
-    ${jump ? html`data-step="${index}"` : html`disabled`} title="${desc}">
+    ${jump ? html`data-step="${index}"` : html`disabled`} title="${hidden ? action.text : desc}">
     <span class="seq">${logSeq == null ? "起始" : "#" + logSeq}</span>
     <span class="event-mark">${icon(action.kind === "play" ? "card" : action.kind, 15)}</span>
     <span class="event-body">
@@ -1313,13 +1469,13 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     if (!replay.hasHistory) {
       return html`${list(replay.game.logs).map((l) => {
         const s = { logSeq: l.seq, seat: l.seat, type: l.actionType, desc: l.description || "" };
-        return entry(s, describe(s, translate), [], false);
+        return entry(s, describe(s, translate, hidden), [], false, hidden);
       })}`;
     }
     return html`${replay.steps.map((step) => {
       const group = replay.turns[replay.steps[Math.max(0, step.index - 1)].turn];
       return html`${(step.index === 0 || group.index > 0 && group.index + 1 === step.index) && html`<div class="turn-group">${group.label}</div>`}
-      ${entry(step, describe(step, translate), changeSummary(step, translate, !hidden), true)}`;
+      ${entry(step, describe(step, translate, hidden), changeSummary(step, translate, !hidden), true, hidden)}`;
     })}`;
   }
   var help = html`<article class="help">
@@ -1336,9 +1492,10 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     ["Esc", "关闭详情或切回原版"]
   ].map(([key, label]) => html`<li><kbd>${key}</kbd>${label}</li>`)}
   </ul>
-  <p>点击卡牌查看完整卡图和能力，点击玩家状态查看纹章和已破坏的随从。时间轴刻度表示回合起点，记录中的 # 编号对应原站操作序号。</p>
-  <p>前进或按 B 返回结果时，卡牌会从原位置移到新位置。金色箭头表示攻击，青色表示指定目标，紫色表示随机目标。虚线表示根据能力和场面变化推断的目标。无法确定时不连线。</p>
-  <p>虚框标记已离场或离手的卡，不计入当前数量。按 B 可核对原位置。使用系统的“减少动态效果”设置可关闭过渡。</p>
+  <p>点击卡牌查看完整卡图和能力，点击玩家状态查看纹章和被破坏的卡牌。时间轴刻度表示回合起点，记录中的 # 编号对应原站操作序号。</p>
+  <p>前进或按 B 返回结果时，卡牌会从原位置移到新位置。金色箭头表示攻击，青色表示指定目标，紫色表示随机目标。虚线表示推断。同名牌无法区分时，取最靠左的可行位置。随机效果同时标出受影响的牌，不代表命中顺序或次数。来源不明时仅高亮目标。</p>
+  <p>换牌数量已知、牌名不明的部分用牌背补足。手牌已满且牌组和墓场计数吻合时，用匿名牌背表示推断的爆牌。</p>
+  <p>虚框标记已离场或离手的卡，不计入当前数量。同名虚框的“原 2”表示操作前从左数第 2 张，按 B 可核对原位置。使用系统的“减少动态效果”设置可关闭过渡。</p>
   <p>场面数值来自 SV AiRENA。简中卡图和能力来自
     <a href="https://shadowverse-wb.com/chs/cards/" target="_blank" rel="noopener noreferrer">官方卡牌库</a>，与旧版本回放可能存在差异。</p>
   <button type="button" class="refresh-cards" data-do="retry-cards">重新加载卡牌资料</button>
@@ -1351,6 +1508,22 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
   function imageUrl(card, evolved2) {
     const key = evolved2 && hash(card?.evo) || hash(card?.image);
     return key ? `${OFFICIAL}/uploads/card_image/chs/card/${key}.png` : "";
+  }
+  function cardMeta(catalog, card) {
+    let meta = catalog.get(card?.cardId);
+    if (!meta) return;
+    if (card.type === "amulet" && meta.type === "follower") {
+      const crystal = catalog.get(meta.id + 2);
+      if (crystal?.name !== "结晶：" + meta.name || crystal.type !== "amulet") return;
+      meta = crystal;
+    }
+    if (meta.type === "amulet" && !meta.image && meta.name?.startsWith("结晶：")) {
+      const base = catalog.get(meta.id - 2);
+      if (base?.image && meta.name === "结晶：" + base.name) {
+        return { ...meta, image: base.image, artId: base.id };
+      }
+    }
+    return meta;
   }
   function ability(text) {
     return String(text || "").replace(/<hr>/gi, "\n").replace(/<[^>]+>/g, "").replaceAll("_", " ").replace(/\n+/g, "\n").trim();
@@ -1368,7 +1541,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
         atk: c.atk,
         life: c.life,
         class: c.class,
-        type: { 1: "follower", 2: "amulet", 4: "spell" }[c.type],
+        type: { 1: "follower", 2: "amulet", 3: "amulet", 4: "spell" }[c.type],
         token: Boolean(c.is_token),
         skill,
         evoSkill: evoSkill !== skill ? evoSkill : "",
@@ -1425,7 +1598,11 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     const ids = new Set(replay.names.values());
     const packs = new Set([...ids].map(packId).filter(Boolean));
     const add = (items) => {
-      for (const c of items) if (c?.id && c.name) catalog.set(c.id, c);
+      for (const c of items) {
+        if (!c?.id || !c.name) continue;
+        if (!c.type && c.name.startsWith("结晶：")) c.type = "amulet";
+        catalog.set(c.id, c);
+      }
     };
     const queue = [];
     for (const id of packs) {
@@ -1481,7 +1658,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     return html`<span class="art">
     <span class="placeholder">${icon("logo", 30)}</span>
     ${src && html`<img alt="" referrerpolicy="no-referrer" draggable="false" decoding="async"
-      fetchpriority="${priority}" src="${src}" data-id="${card.cardId}">`}
+      fetchpriority="${priority}" src="${src}" data-id="${meta.artId ?? meta.id}">`}
   </span>`;
   }
   function cardFlags(c) {
@@ -1497,23 +1674,23 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     return flags;
   }
   function piece(view, card, seat, zone, index) {
-    const { step, catalog, action } = view;
-    const meta = catalog.get(card.cardId);
+    const { step, catalog } = view;
+    const meta = cardMeta(catalog, card);
     const hand = zone === "hand";
     const name = displayName(card, meta);
     const flags = cardFlags(card);
     const diff = step.changes[seat][zone];
     const before = view.comparing;
-    const wasSource = before && view.targets.source === card;
+    const wasSource = before && !view.targets.links.length && !view.targets.highlights.length && view.targets.source === card;
     const wasTarget = before && view.targets.links.some((link) => link.to.before === card);
-    const willLeave = before && diff.left.includes(card);
+    const willLeave = before && diff.left.includes(card) && !diff.unconfirmed?.has(card);
     const prev = before ? card : diff.previous.get(index);
     const stats = !hand && card.attack != null && card.defense != null;
-    const fresh = !prev && step.prev;
+    const fresh = !prev && step.prev && !diff.unconfirmed?.has(card);
     const state = evolved(card);
-    const evolvedNow = prev && state && state !== evolved(prev);
-    const damage = stats && prev && prev.defense > card.defense ? prev.defense - card.defense : 0;
-    const source = !before && !hand && step.seat === seat && action.source === card.name && (action.kind === "attack" ? card.attacksThisTurn > (prev?.attacksThisTurn ?? 0) : action.kind === "act" ? card.actedThisTurn && !prev?.actedThisTurn : evolvedNow || fresh);
+    const maxLoss = stats && prev && prev.maxDefense > card.maxDefense ? prev.maxDefense - card.maxDefense : 0;
+    const damage = !maxLoss && stats && prev && prev.defense > card.defense ? prev.defense - card.defense : 0;
+    const source = !before && !hand && view.targets?.origin?.after === card;
     const label = [name, hand ? `费用 ${card.cost}` : "", state, stats && `${card.attack}/${card.defense}`, ...flags].filter(Boolean).join(" · ");
     const classes = [
       wasSource && "focus-source",
@@ -1537,14 +1714,15 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     ${!hand && card.attacksThisTurn > 0 && html`<span class="used">${icon("attack", 14)}${card.attacksThisTurn > 1 ? card.attacksThisTurn : ""}</span>`}
     ${fresh && html`<span class="new-tag">${hand ? "入手" : "入场"}</span>`}
     ${willLeave && html`<span class="gone">${hand ? "离手" : "离场"}</span>`}
+    ${maxLoss ? html`<span class="limit-loss" title="生命上限 ${prev.maxDefense} → ${card.maxDefense}">上限 −${maxLoss}</span>` : ""}
     ${damage ? html`<span class="loss">−${damage}</span>` : ""}
     <span class="piece-info">
+      ${hand && (card.boosts || card.x || card.fused) ? html`<span class="boost">${card.boosts ? html`增<span>幅</span> ${card.boosts}` : card.x ? "X=" + card.x : "融合"}</span>` : ""}
       ${!hand && flags.length ? html`<span class="keywords">${flags.join(" · ")}</span>` : ""}
       <span class="card-name">${name}</span>
     </span>
     ${stats && html`<span class="atk ${prev && prev.attack < card.attack ? "rise" : ""}">${card.attack}</span>
       <span class="def ${card.defense < card.maxDefense ? "wounded" : ""}">${card.defense}</span>`}
-    ${hand && (card.boosts || card.x || card.fused) ? html`<span class="boost">${card.boosts ? "增幅 " + card.boosts : card.x ? "X=" + card.x : "融合"}</span>` : ""}
   </button>`;
   }
   function handZone(view, seat) {
@@ -1636,16 +1814,21 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
   function battle(view) {
     const { step, replay, action, flipped } = view;
     const end = !view.comparing && !replay.live && step.index === replay.last && (replay.game.status === "finished" || replay.game.isAborted);
-    const id = replay.names.get(action.source);
-    const source = id && view.catalog.get(id);
-    const desc = [step.desc, action.detail].filter(Boolean).join("\n");
+    const origin = view.targets?.origin;
+    const card = origin?.before || origin?.after || { cardId: replay.names.get(action.source) };
+    const source = !(view.hidden && action.kind === "fuse") && cardMeta(view.catalog, action.amulet ? { ...card, type: "amulet" } : card);
+    const desc = [view.hidden ? action.text : step.desc, action.detail].filter(Boolean).join("\n");
+    const overflow = step.changes.findIndex((c) => c.overflow);
+    const inferred = origin?.inferred && !(view.hidden && origin.zone === "hand") || action.kind !== "swap" && step.changes.some((c) => c.board.ambiguous.size || !view.hidden && c.hand.ambiguous.size);
+    const note = overflow >= 0 ? SEATS[overflow] + "爆牌·推断" : inferred && !view.targets.links.some((l) => l.inferred) && !view.targets.highlights.length ? "位置推断" : "";
     return html`${playerSide(view, flipped ? 0 : 1, true)}
     <div class="ribbon seat-${step.seat ?? "none"}" title="${desc}">
       <span class="line"></span>
       ${view.comparing && html`<strong class="before-tag">操作前</strong>`}
       ${end && html`<strong class="result">${icon("crown", 18)}${outcome(replay.game)}</strong>`}
       ${!end && step.seat != null && html`<span class="actor">${SEATS[step.seat]}</span>`}
-      ${source ? html`<button type="button" class="source-art" data-show="meta:${id}" aria-label="查看${source.name}">${art({}, source)}</button>` : html`<span class="cast-icon">${icon(action.kind === "play" ? "card" : action.kind)}</span>`}
+      ${source ? html`<button type="button" class="source-art" data-show="meta:${source.id}" aria-label="查看${source.name}">${art({}, source)}</button>` : html`<span class="cast-icon">${icon(action.kind === "play" ? "card" : action.kind)}</span>`}
+      ${note && html`<span class="inference-note">${note}</span>`}
       <span class="ribbon-text">${action.text}</span>
       ${!view.comparing && step.changes.map((c, i) => c.life ? html`<span class="life-change ${c.life < 0 ? "hit" : "heal"}">${SEATS[i]} ${icon("hp", 12)} ${signed(c.life)}</span>` : "")}
       <span class="line"></span>
@@ -1659,7 +1842,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     if (zone === "hand" && view.hidden) return "";
     const card = seat === "meta" ? { cardId: Number(zone) } : zone === "hand" ? frame[side + "Hand"][index] : frame[side]?.board[index];
     if (!card) return "";
-    const meta = view.catalog.get(card.cardId);
+    const meta = cardMeta(view.catalog, card);
     const name = displayName(card, meta);
     const state = evolved(card);
     const skill = state && meta?.evoSkill || meta?.skill;
@@ -1669,7 +1852,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     return html`<article class="card-detail">
     <div class="full-art">${art(card, meta)}</div>
     <div class="detail-text">
-      <div class="eyebrow">${TYPE[card.type || meta?.type] || "卡牌"} ${meta?.token ? " · 衍生牌" : ""} · #${card.cardId}</div>
+      <div class="eyebrow">${TYPE[card.type || meta?.type] || "卡牌"}${meta && meta.id !== card.cardId ? ` · 回放 #${card.cardId} · 结晶 #${meta.id}` : `${meta?.token ? " · 衍生牌" : ""} · #${card.cardId}`}</div>
       <h2>${name}</h2>
       ${card.name && name !== card.name && html`<div class="jp">${card.name}</div>`}
       <div class="traits">
@@ -1679,6 +1862,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
         ${flags.map((flag) => html`<span>${flag}</span>`)}
       </div>
       ${meta && html`<p class="base">原始费用 ${meta.cost}${meta.type === "follower" ? ` · 基础攻防 ${meta.atk}/${meta.life}` : ""}</p>`}
+      ${meta?.artId && html`<p class="base">结晶形态沿用原卡图</p>`}
       ${skill && html`<p class="ability">${skill}</p>`}
       ${meta && !meta.token && html`<a class="official" href="https://shadowverse-wb.com/chs/deck/cardslist/card/?card_id=${meta.id}"
         target="_blank" rel="noopener noreferrer">在官方卡库中查看 ${icon("link", 14)}</a>`}
@@ -1715,7 +1899,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     <dl>${details.map(([k, v]) => html`<div><dt>${k}</dt><dd>${v ?? "—"}</dd></div>`)}</dl>
     <h3>纹章</h3>
     <div class="traits">${player.crests.length ? player.crests.map((c) => html`<span>${crestLabel(c, view.translate)}</span>`) : "暂无纹章"}</div>
-    ${player.destroyedFollowerCardIds?.length ? html`<h3>被破坏的随从</h3><div class="traits">${countIds(player.destroyedFollowerCardIds)}</div>` : ""}
+    ${player.destroyedFollowerCardIds?.length ? html`<h3>被破坏的卡牌</h3><div class="traits">${countIds(player.destroyedFollowerCardIds)}</div>` : ""}
     ${player.artifactKindCardIds?.length ? html`<h3>创造物种类</h3><div class="traits">${countIds(player.artifactKindCardIds)}</div>` : ""}
   </article>`;
   }
@@ -1754,18 +1938,20 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       remove: /舍弃|消失|返回牌组/.test(line)
     };
   }
-  function activeLines(meta, action, origin, desc) {
+  function activeLines(meta, action, origin, step) {
     const lines = (meta?.skill || "").split("\n");
-    const mode = action.raw?.match(/モード\s*(\d+)/)?.[1];
+    const modes = new Set([...action.raw?.matchAll(/モード\s*(\d+)/g) || []].map((m) => m[1]));
+    const all = meta?.skill?.match(/若自己的战场上的卡牌的张数为(\d+)张或以上，则改为发动所有能力/);
+    const allModes = action.kind === "play" && all && step.prev[SIDES[step.seat]].board.length >= Number(all[1]);
     const evolved2 = action.kind === "evolve" || action.kind === "super" || action.kind === "play" && (origin.after?.isEvolved || origin.after?.isSuperEvolved);
     const active = lines.filter((line) => {
       const option = line.match(/^（(\d+)）/);
-      if (option) return option[1] === mode;
+      if (option) return allModes || modes.has(option[1]);
       if (line.startsWith("【进化时】") || line.startsWith("本随从进化时")) return evolved2;
       if (line.startsWith("【超进化时】")) return action.kind === "super";
       if (/^(费用\d+)?【启动】/.test(line)) return action.kind === "act";
       if (action.kind !== "play") return false;
-      if (line.startsWith("【爆能强化")) return desc.includes("エンハンス");
+      if (line.startsWith("【爆能强化")) return step.desc.includes("エンハンス");
       if (/^(【入场曲】|本(?:随从|护符)进入战场时)/.test(line)) return true;
       return meta?.type === "spell" && !/^【(?:谢幕曲|魔力增幅时)】/.test(line);
     });
@@ -1777,10 +1963,15 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
   function effectRules(step, action, catalog, origin, cards) {
     const rules = [];
     const add = (line, from) => {
+      const extra = step.hitLeaderLastTurn && line.match(/若自己的随从在自己的上一回合中攻击过主战者，则改为发动(\d+)次/);
       for (const sentence of line.split(/[。；]/)) {
         const board = boardRule(sentence, from);
         const hand = handRule(sentence, from);
-        if (board) rules.push(board);
+        if (board) {
+          const times = sentence.match(/发动(\d+)次「/);
+          if (times && board.kind === "random") board.count *= Number(extra && extra[1] || times[1]);
+          rules.push(board);
+        }
         if (hand) rules.push(hand);
       }
     };
@@ -1788,14 +1979,21 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     const arrivals = step.changes[seat].board.arrived;
     const artifacts = step.frame[SIDES[seat]].artifactKindCardIds;
     const newArtifact = arrivals.some((c) => artifacts?.includes(c.cardId));
-    const source = catalog.get(origin.before?.cardId ?? origin.after?.cardId);
-    if (action.raw) add(action.raw, origin);
-    for (const line of activeLines(source, action, origin, step.desc)) add(line, origin);
-    const entrants = arrivals.map((after) => after === origin.after ? origin : { seat, zone: "board", after });
+    if (origin) {
+      const source = cardMeta(catalog, action.amulet ? origin.after : origin.before || origin.after);
+      if (action.raw) add(action.raw, origin);
+      for (const line of activeLines(source, action, origin, step)) add(line, origin);
+    }
+    const entrants = arrivals.map((after) => after === origin?.after ? origin : { seat, zone: "board", after });
     for (const p of [...cards[seat].board, ...entrants]) {
-      const meta = catalog.get((p.before || p.after).cardId);
+      const meta = cardMeta(catalog, p.before || p.after);
       if (!meta?.skill) continue;
+      const stage = step.endStages?.get(p.before);
+      const sequence = stage && meta.skill.includes("自己的回合结束时，按顺序发动以下1个能力");
       for (const line of meta.skill.split("\n")) {
+        if (sequence && line.startsWith(`（${stage}）`)) add(line, p);
+        if (line.startsWith("自己的主战者回复时，若为自己的回合") && step.prev.turnCount % 2 === seat && step.changes[seat].life > 0 && !step.endStages) add(line, p);
+        if (step.endStages) continue;
         if (action.kind === "act" && origin.before?.type === "amulet" && line.startsWith("自己【启动】护符时") || newArtifact && line.startsWith("自己的创造物·随从进入战场时") || !p.before && p !== origin && /^本(?:随从|护符)进入战场时/.test(line)) add(line, p);
       }
     }
@@ -1803,33 +2001,49 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
   }
 
   // src/compare.js
-  var unique = (cards) => cards.length === 1 ? cards[0] : void 0;
   var zoneCards = (frame, seat, zone) => zone === "hand" ? frame[SIDES[seat] + "Hand"] : frame[SIDES[seat]].board;
-  function matches(card, ref) {
-    return ["name", "attack", "defense", "countdown"].every((k) => ref[k] == null || ref[k] === card[k]);
-  }
   function positions(step, seat, zone) {
-    const { previous } = step.changes[seat][zone];
+    const { previous, ambiguous } = step.changes[seat][zone];
     const survivors = /* @__PURE__ */ new Map();
     for (const [i, old] of previous) survivors.set(old, zoneCards(step.frame, seat, zone)[i]);
-    return zoneCards(step.prev, seat, zone).map((before) => ({ seat, zone, before, after: survivors.get(before) }));
+    return zoneCards(step.prev, seat, zone).map((before) => ({ seat, zone, before, after: survivors.get(before), inferred: ambiguous.has(before) }));
   }
-  function findSource(step, action, cards) {
+  function findSource(step, action, cards, catalog) {
     const fromHand = action.kind === "play";
-    const zone = fromHand ? "hand" : "board";
-    const candidates = cards[step.seat][zone].filter((p) => matches(p.before, action.origin || { name: action.source }));
+    const fusion = action.kind === "fuse";
+    const zone = fromHand || fusion ? "hand" : "board";
+    const candidates = cards[step.seat][zone].filter((p) => matches(p.before, action.origin || { name: action.source }, catalog));
     const changed2 = candidates.filter(({ before: a, after: b }) => {
       if (fromHand) return !b;
+      if (fusion) return b?.fusedThisTurn && !a.fusedThisTurn;
       if (!b) return false;
       if (action.kind === "attack") return b.attacksThisTurn > a.attacksThisTurn;
       if (action.kind === "act") return b.actedThisTurn && !a.actedThisTurn;
       return b.isEvolved !== a.isEvolved || b.isSuperEvolved !== a.isSuperEvolved;
     });
-    const source = unique(candidates) || unique(changed2) || unique(candidates.filter((p) => !p.after));
+    const gone = candidates.filter((p) => !p.after);
+    const fallback = fusion ? candidates.filter((p) => p.after) : gone;
+    let viable = changed2.length ? changed2 : fallback.length ? fallback : candidates;
+    if (fromHand && viable.length > 1) {
+      const materials = action.refs.filter((r) => r.exit && !r.enemy && (r.cost != null || r.attack != null));
+      const spent = cards[step.seat].hand.filter((p) => !p.after);
+      const allowed = viable.filter((p) => materials.every((ref) => spent.some((other) => other !== p && matches(other.before, ref, catalog))));
+      if (allowed.length) viable = allowed;
+    }
+    const source = viable[0];
+    if (viable.length > 1) source.inferred = true;
     if (!fromHand) return source;
     const fresh = step.changes[step.seat].board.arrived.filter((c) => c.name === action.source);
-    const played = unique(fresh) || unique(fresh.filter((c) => c.playedThisTurn));
-    return { seat: step.seat, zone, before: source?.before, after: played, action: true };
+    const marked = fresh.filter((c) => c.playedThisTurn);
+    const arrivals = marked.length ? marked : fresh;
+    return {
+      seat: step.seat,
+      zone,
+      before: source?.before,
+      after: arrivals[0],
+      action: true,
+      inferred: source?.inferred || arrivals.length > 1
+    };
   }
   function changed({ before, after }) {
     return !after || [
@@ -1848,7 +2062,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       "isSuperEvolved"
     ].some((k) => after[k] !== before[k]);
   }
-  function namedTargets(refs, seat, cards) {
+  function namedTargets(refs, seat, cards, origin, catalog) {
     const groups = /* @__PURE__ */ new Map();
     for (const ref of refs) {
       const key = JSON.stringify(ref);
@@ -1856,16 +2070,21 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       groups.get(key).count++;
     }
     const result = [];
-    const specificity = (group) => Number(group.ref.attack != null || group.ref.countdown != null);
+    const specificity = (group) => Number(group.ref.attack != null || group.ref.countdown != null || group.ref.cost != null);
     for (const { ref, count } of [...groups.values()].sort((a, b) => specificity(b) - specificity(a))) {
       const owner = ref.enemy ? 1 - seat : seat;
       if (ref.zone === "leader") {
         result.push({ seat: owner, zone: "leader" });
         continue;
       }
-      const all = cards[owner][ref.zone].filter((p) => matches(p.before, ref) && !result.includes(p));
-      const candidates = all.length === count ? all : all.filter(changed);
-      if (candidates.length === count) result.push(...candidates);
+      const all = cards[owner][ref.zone].filter((p) => p.before !== origin?.before && matches(p.before, ref, catalog) && !result.includes(p) && (!ref.exit || !p.after));
+      const affected2 = all.filter(changed);
+      const candidates = affected2.length >= count ? affected2 : all;
+      for (const p of candidates.slice(0, count)) {
+        if (candidates.length > count) p.inferred = true;
+        if (ref.exit) p.exit = ref.exit;
+        result.push(p);
+      }
     }
     return result;
   }
@@ -1880,37 +2099,59 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     if (rule.remove) return !after || after.type !== before.type;
     return changed(p);
   }
-  function addEffects(step, action, catalog, origin, cards, links) {
-    const pending = /* @__PURE__ */ new Map();
+  function addEffects(step, action, catalog, origin, cards, links, highlights) {
+    const groups = [];
     for (const rule of effectRules(step, action, catalog, origin, cards)) {
       const { from, seat, zone, kind, count } = rule;
-      if (kind === "effect" && action.refs.some((ref) => ref.zone === zone && (ref.enemy ? 1 - step.seat : step.seat) === seat)) continue;
-      const options = cards[seat][zone].filter((p) => p.before !== from.before && !(origin.action && p.before === origin.before) && affected(p, rule));
-      if (!options.length || options.length > count) continue;
+      if (kind === "effect" && action.refs?.some((ref) => ref.zone === zone && (ref.enemy ? 1 - step.seat : step.seat) === seat)) continue;
+      const options = cards[seat][zone].filter((p) => p.before !== from.before && !(origin?.action && p.before === origin.before) && affected(p, rule));
+      if (!options.length) continue;
+      let group = groups.find((g) => g.kind === kind && g.options.length === options.length && options.every((p, i) => g.options[i] === p));
+      if (!group) {
+        group = { kind, options, sources: /* @__PURE__ */ new Map() };
+        groups.push(group);
+      }
+      group.sources.set(from, Math.max(count, group.sources.get(from) || 0));
+    }
+    const pending = /* @__PURE__ */ new Map();
+    for (const { kind, options, sources } of groups) {
+      const capacity = [...sources.values()].reduce((n, count) => n + count, 0);
+      if (options.length > capacity) continue;
+      const [from] = sources.keys();
       for (const to of options) {
         if (links.some((link) => link.to === to)) continue;
         const other = pending.get(to);
-        if (other === null || other && other.from !== from) pending.set(to, null);
+        if (sources.size > 1 || other === null || other && other.from !== from) pending.set(to, null);
         else pending.set(to, { from, to, kind, inferred: true });
       }
     }
-    for (const link of pending.values()) if (link) links.push(link);
+    for (const [to, link] of pending) {
+      if (link) links.push(link);
+      else highlights.push(to);
+    }
   }
   function compareTargets(step, action, catalog = /* @__PURE__ */ new Map()) {
     const { prev, seat } = step;
-    const links = [];
-    if (!prev || ![0, 1].includes(seat) || !action.source) return { links };
+    const links = [], highlights = [];
+    if (!prev || ![0, 1].includes(seat) || !action.source && !step.endStages) return { links, highlights };
     const cards = SIDES.map((_, i) => ({ board: positions(step, i, "board"), hand: positions(step, i, "hand") }));
-    const origin = findSource(step, action, cards);
-    const targets = namedTargets(action.refs || [], seat, cards);
+    const origin = action.source ? findSource(step, action, cards, catalog) : void 0;
+    const targets = namedTargets(action.refs || [], seat, cards, origin, catalog);
     if (origin) {
       const kind = action.kind === "attack" ? "attack" : "effect";
-      for (const to of targets) links.push({ from: origin, to, kind });
-      if (kind !== "attack") addEffects(step, action, catalog, origin, cards, links);
+      for (const to of targets) {
+        const link = action.kind === "fuse" ? { from: to, to: origin, kind } : { from: origin, to, kind };
+        if (origin.inferred || to.inferred) link.inferred = true;
+        links.push(link);
+      }
+    }
+    if ((origin || step.endStages) && action.kind !== "attack") {
+      addEffects(step, action, catalog, origin, cards, links, highlights);
     }
     return {
       origin,
       links,
+      highlights,
       source: origin?.before,
       target: targets.find((t) => t.zone === "board")?.before,
       leader: targets.find((t) => t.zone === "leader")?.seat
@@ -1923,14 +2164,22 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
     const side = view.table.querySelector(`[data-seat="${seat}"]`);
     const marker = document.createElement("span");
     marker.className = "departed";
-    const name = view.translate(before.name);
-    const label = zone === "hand" ? "离手" : "离场";
-    const stats = before.attack != null && before.defense != null ? `${before.attack} / ${before.defense}` : "";
-    marker.title = [label, name, stats].filter(Boolean).join(" · ");
-    marker.innerHTML = html`<b>${label}</b><span>${name}</span>${stats && html`<small>${stats}</small>`}`;
-    if (zone === "board") {
-      const prev = view.step.prev[SIDES[seat]].board;
-      const slot = prev.indexOf(before) + Math.floor((5 - prev.length) / 2);
+    const owner = SIDES[seat];
+    const board = zone === "board";
+    const prev = board ? view.step.prev[owner].board : view.step.prev[owner + "Hand"];
+    const current = board ? view.step.frame[owner].board : view.step.frame[owner + "Hand"];
+    const index = prev.indexOf(before);
+    const similar = prev.some((c) => c !== before && c.cardId === before.cardId) || current.some((c) => c.cardId === before.cardId);
+    const name = cardMeta(view.catalog, before)?.name || view.translate(before.name);
+    const label = board ? "离场" : "离手";
+    const stats = before.attack != null && before.defense != null ? `${before.attack} / ${before.defense}` : before.countdown != null ? `吟唱 ${before.countdown}` : "";
+    const where = `${board ? "战场" : "手牌"}原第 ${index + 1} 张${p.inferred ? "（推断）" : ""}`;
+    marker.title = [label, name, stats, where].filter(Boolean).join(" · ");
+    marker.dataset.from = `${seat}:${zone}:${index}`;
+    marker.innerHTML = html`<b>${label}${similar && html`<em>·原${index + 1}</em>`}</b>
+    <span>${name}</span>${stats && html`<small>${stats}</small>`}`;
+    if (board) {
+      const slot = index + Math.floor((5 - prev.length) / 2);
       const slots = [...side.querySelector(".field").children];
       const distance = (el) => Math.abs(slots.indexOf(el) - slot);
       const free = slots.filter((el) => el.classList.contains("slot") && !el.querySelector(".departed"));
@@ -1968,10 +2217,21 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       if (!nodes.has(p)) nodes.set(p, endpoint(view, p));
       return nodes.get(p);
     };
+    let unresolved = false;
+    for (const p of targets.highlights) {
+      if (hidden && p.zone === "hand") continue;
+      const target = resolve(p);
+      if (!target) continue;
+      target.classList.add("focus-target", "random-target");
+      unresolved = true;
+    }
     for (const link of targets.links) {
-      if (hidden && link.to.zone === "hand") continue;
+      if (hidden && (link.to.zone === "hand" || link.from.zone === "hand" && !link.from.action)) continue;
       const from = resolve(link.from);
-      if (!from) continue;
+      if (!from) {
+        if (view.comparing && link.kind === "random") resolve(link.to)?.classList.add("focus-target", "random-target");
+        continue;
+      }
       const to = resolve(link.to);
       if (!to || from === to) continue;
       from.classList.add("focus-source");
@@ -1980,13 +2240,14 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       routes.push({ from, to, kind: link.kind, inferred: link.inferred });
     }
     table.classList.toggle("aim", routes.length > 0);
-    if (routes.length) {
+    if (routes.length || unresolved) {
       const caption = table.querySelector(".ribbon");
       const badges = [...new Set(routes.map((r) => r.kind))].map((kind) => {
         const inferred = routes.some((r) => r.kind === kind && r.inferred);
-        const title = labels[kind] + (inferred ? "目标由卡牌能力与场面变化推断" : "目标来自回放记录");
+        const title = !inferred ? labels[kind] + "目标来自回放记录" : kind === "random" ? "由能力和场面变化推断，不表示命中顺序或次数" : "根据场面变化推断，多个副本可行时取最靠左的一张";
         return html`<span class="link-label ${kind}-label" title="${title}">${labels[kind]}${inferred ? "·推断" : ""}</span>`;
       });
+      if (unresolved) badges.push(html`<span class="link-label random-label" title="多个来源可能同时生效，仅高亮受影响的牌"><span>目标推断·</span>来源不明</span>`);
       caption.querySelector(".ribbon-text").insertAdjacentHTML("beforebegin", html`<span class="link-labels">${badges}</span>`);
     }
     return routes;
@@ -2142,7 +2403,8 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       return {
         hand: measure(hand),
         backs: hidden ? [...hand.querySelectorAll(".back")].map(measure) : [],
-        deck: measure(row.querySelector('[data-pile="deck"]'))
+        deck: measure(row.querySelector('[data-pile="deck"]')),
+        grave: measure(row.querySelector('[data-pile="grave"]'))
       };
     });
     return { cards, players, cast: measure(table.querySelector(".source-art, .cast-icon")) };
@@ -2167,7 +2429,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       width: old.w + "px",
       height: old.h + "px"
     });
-    const art2 = old.el.querySelector(".art");
+    const art2 = old.el?.querySelector(".art");
     if (art2) el.append(art2);
     table.append(el);
     return { el, end: backTo ? offset(backTo, old, 0.25) : "scale(.66)" };
@@ -2190,6 +2452,20 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       easing: "cubic-bezier(.22,.73,.29,1)",
       fill: "backwards"
     });
+    const flyBack = (from, to, id, delay) => {
+      if (!from?.w || !to?.w) return;
+      const w = clamp(table.clientWidth * 0.045, 23, 54);
+      const start = { x: from.x, y: from.y, w, h: w * 1.35 };
+      const { el } = exitCard(table, start);
+      el.classList.add("anonymous-back");
+      const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 - w * 0.7 };
+      const anim = run(el, id, [
+        { transform: "scale(.35)", opacity: 0 },
+        { transform: offset(mid, start, 1), opacity: 1, offset: 0.45 },
+        { transform: offset(to, start, 0.35), opacity: 0 }
+      ], id === "overflow" ? 580 : 340, delay);
+      anim.onfinish = anim.oncancel = () => el.remove();
+    };
     const used = /* @__PURE__ */ new Set();
     let settle = 0;
     const move = (to, from, kind, delay = 0) => {
@@ -2223,17 +2499,29 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       used.add(origin.before);
     }
     for (const [seat, side] of SIDES.entries()) {
-      const { board, hand, deck } = step.changes[seat];
+      const { board, hand, deck, destroyed, overflow } = step.changes[seat];
       const oldPlayer = before.players[seat], player = after.players[seat];
       const play = seat === step.seat && origin?.action;
       const generating = seat === step.seat && caster;
-      const swap = action.kind === "swap";
-      const backToDeck = new Set(view.targets.links.filter(({ to }) => to.seat === seat && to.zone === "hand" && action.raw?.includes(`『${to.before.name}』をデッキに戻す`)).map((l) => l.to.before));
+      const swap = action.kind === "swap" && seat === step.seat;
+      const choices = view.targets.links.map((l) => l.to).filter((p) => p.seat === seat && p.exit);
+      const discarded = new Set(choices.filter((p) => p.exit === "discard").map((p) => p.before));
+      const backToDeck = new Set(hand.redraw ? hand.left.filter((c) => c !== origin?.before) : choices.filter((p) => p.exit === "deck").map((p) => p.before));
+      const fusion = action.kind === "fuse" && seat === step.seat ? view.targets.links.find((l) => l.from.exit === "fuse") : null;
+      if (overflow) flyBack(oldPlayer.deck, player.grave, "overflow", 80);
+      if (swap) {
+        const count = hidden ? action.count : hand.anonymous;
+        for (let i = 0; i < count; i++) {
+          flyBack(oldPlayer.hand, player.deck, "swap-out", 80 * i);
+          flyBack(oldPlayer.deck, player.hand, "swap-in", 280 + 80 * i);
+        }
+      }
       let spawn = 0;
       step.frame[side].board.forEach((card, i) => {
         const to = after.cards.get(card), old = board.previous.get(i);
         const played = play && origin.after === card;
-        const fromHand = played ? origin.before : !hidden && hand.left.find((c) => c !== origin?.before && c.cardId === card.cardId && !used.has(c));
+        const discardedSummon = [...discarded].some((c) => c.cardId === card.cardId);
+        const fromHand = played ? origin.before : !hidden && action.kind === "other" && hand.left.find((c) => c.cardId === card.cardId && !used.has(c));
         if (old && old.type === card.type) {
           move(to, before.cards.get(old), "shift");
         } else if (played || fromHand) {
@@ -2241,8 +2529,9 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
           const source = hidden ? { ...oldPlayer.hand, w: to.w * 0.5, h: to.h * 0.5 } : before.cards.get(fromHand);
           move(to, source || after.cast, "play");
         } else {
-          const from = before.cards.get(old) || generating || to;
-          move(to, from, "summon", (play ? 145 : 45) + spawn++ * 55);
+          const prior = board.left.find((c) => c.cardId === card.cardId && c.type !== card.type);
+          const from = discardedSummon ? player.grave : before.cards.get(prior) || generating || to;
+          move(to, from, "summon", (discardedSummon ? 285 : play ? 145 : 45) + spawn++ * 55);
         }
       });
       if (hidden) {
@@ -2252,32 +2541,39 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
           else move(to, deck < 0 ? oldPlayer.deck : generating || to, deck < 0 ? "draw" : "generate");
         });
       } else {
-        const draws = drawnCards(hand.arrived, backToDeck.size - deck, view.catalog);
+        const draws = drawnCards(hand.arrived, backToDeck.size + (hand.inserted || 0) - deck, view.catalog);
         let entered = 0;
         step.frame[side + "Hand"].forEach((card, i) => {
           const to = after.cards.get(card), old = hand.previous.get(i);
-          const returned = !old && board.left.find((c) => c.cardId === card.cardId && !used.has(c));
+          if (hand.unconfirmed?.has(card)) return;
+          const returned = !old && !destroyed.includes(card.cardId) && board.left.find((c) => c.cardId === card.cardId && !used.has(c));
           if (old) move(to, before.cards.get(old), "shift");
           else if (returned) {
             used.add(returned);
             move(to, before.cards.get(returned), "return");
           } else {
             const draw = swap || draws?.has(card);
-            const start = draw ? oldPlayer.deck : draws && generating || to;
+            const replaces = !draw && destroyed.includes(card.cardId) && board.left.some((c) => c.cardId === card.cardId);
+            const start = draw ? oldPlayer.deck : replaces ? player.grave : draws && generating || to;
             move(
               to,
               start,
               draw ? "draw" : "generate",
-              (swap || play ? 155 : 30) + entered++ * 50
+              (backToDeck.size || replaces ? 265 : swap || play ? 155 : 30) + entered++ * 50
             );
           }
         });
       }
       for (const card of [...board.left, ...hand.left]) {
         const old = before.cards.get(card);
-        if (!old || used.has(card)) continue;
-        const { el, end } = exitCard(table, old, swap || backToDeck.has(card) ? player.deck : null);
-        const anim = run(el, "leave", [{ transform: "none", opacity: 1 }, { transform: end, opacity: 0 }], 270);
+        if (!old || used.has(card) || hand.unconfirmed?.has(card)) continue;
+        const fuse = card === fusion?.from.before;
+        const shuffle = swap || backToDeck.has(card);
+        const discard = discarded.has(card);
+        const dest = fuse ? placed : shuffle ? player.deck : discard ? player.grave : null;
+        const { el, end } = exitCard(table, old, dest);
+        const id = fuse ? "fuse" : shuffle ? "shuffle" : discard ? "discard" : "leave";
+        const anim = run(el, id, [{ transform: "none", opacity: 1 }, { transform: end, opacity: 0 }], 270);
         anim.onfinish = anim.oncancel = () => el.remove();
       }
     }
@@ -2456,6 +2752,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
         this.loading = !done;
         clearTimeout(this.cardsTimer);
         const refresh = () => {
+          this.replay = makeReplay(this.replay.game, this.catalog);
           this.translate = translator(this.replay.names, this.catalog);
           this.updateStatus();
           this.renderHistory();
@@ -2488,7 +2785,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
         for (const side of SIDES) {
           const cards = step.frame[side].board.concat(this.hidden ? [] : step.frame[side + "Hand"]);
           for (const card of cards) {
-            const src = imageUrl(this.catalog.get(card.cardId), card.isEvolved || card.isSuperEvolved);
+            const src = imageUrl(cardMeta(this.catalog, card), card.isEvolved || card.isSuperEvolved);
             if (!src || shown.has(src) || upcoming.has(src) || upcoming.size >= 2) continue;
             const img = this.preload.get(src) || new Image();
             if (!img.src) {
@@ -2512,7 +2809,7 @@ dialog::backdrop { background: #020710aa; backdrop-filter: blur(3px); }
       const step = this.step = steps[this.index];
       stopMotion(this.table);
       const before = transition && !this.comparing && !this.reduced.matches && !this.root.hidden && step.prev && this.displayFrame === step.prev ? layout(this.table, step.prev, this.hidden) : null;
-      this.action = describe(step, this.translate);
+      this.action = describe(step, this.translate, this.hidden);
       this.hidePeek();
       this.displayFrame = this.comparing ? step.prev : step.frame;
       this.targets = compareTargets(step, this.action, this.catalog);

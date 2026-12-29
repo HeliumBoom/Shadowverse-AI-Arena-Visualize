@@ -1,5 +1,5 @@
 import { html, icon } from './html.js'
-import { imageUrl } from './catalog.js'
+import { cardMeta, imageUrl } from './catalog.js'
 import { activeSeat, clamp, keywords, list, opening, outcome, SEATS, SIDES, signed, TYPE } from './replay.js'
 
 const range = n => Array.from({ length: clamp(n, 0, 30) }, (_, i) => i)
@@ -11,7 +11,7 @@ function art(card, meta, priority = 'auto') {
   return html`<span class="art">
     <span class="placeholder">${icon('logo', 30)}</span>
     ${src && html`<img alt="" referrerpolicy="no-referrer" draggable="false" decoding="async"
-      fetchpriority="${priority}" src="${src}" data-id="${card.cardId}">`}
+      fetchpriority="${priority}" src="${src}" data-id="${meta.artId ?? meta.id}">`}
   </span>`
 }
 
@@ -29,25 +29,23 @@ function cardFlags(c) {
 }
 
 function piece(view, card, seat, zone, index) {
-  const { step, catalog, action } = view
-  const meta = catalog.get(card.cardId)
+  const { step, catalog } = view
+  const meta = cardMeta(catalog, card)
   const hand = zone === 'hand'
   const name = displayName(card, meta)
   const flags = cardFlags(card)
   const diff = step.changes[seat][zone]
   const before = view.comparing
-  const wasSource = before && view.targets.source === card
+  const wasSource = before && !view.targets.links.length && !view.targets.highlights.length && view.targets.source === card
   const wasTarget = before && view.targets.links.some(link => link.to.before === card)
-  const willLeave = before && diff.left.includes(card)
+  const willLeave = before && diff.left.includes(card) && !diff.unconfirmed?.has(card)
   const prev = before ? card : diff.previous.get(index)
   const stats = !hand && card.attack != null && card.defense != null
-  const fresh = !prev && step.prev
+  const fresh = !prev && step.prev && !diff.unconfirmed?.has(card)
   const state = evolved(card)
-  const evolvedNow = prev && state && state !== evolved(prev)
-  const damage = stats && prev && prev.defense > card.defense ? prev.defense - card.defense : 0
-  const source = !before && !hand && step.seat === seat && action.source === card.name &&
-    (action.kind === 'attack' ? card.attacksThisTurn > (prev?.attacksThisTurn ?? 0) :
-      action.kind === 'act' ? card.actedThisTurn && !prev?.actedThisTurn : evolvedNow || fresh)
+  const maxLoss = stats && prev && prev.maxDefense > card.maxDefense ? prev.maxDefense - card.maxDefense : 0
+  const damage = !maxLoss && stats && prev && prev.defense > card.defense ? prev.defense - card.defense : 0
+  const source = !before && !hand && view.targets?.origin?.after === card
   const label = [name, hand ? `费用 ${card.cost}` : '', state, stats && `${card.attack}/${card.defense}`, ...flags].filter(Boolean).join(' · ')
   const classes = [
     wasSource && 'focus-source', wasTarget && 'focus-target', willLeave && 'leaving',
@@ -64,14 +62,16 @@ function piece(view, card, seat, zone, index) {
     ${!hand && card.attacksThisTurn > 0 && html`<span class="used">${icon('attack', 14)}${card.attacksThisTurn > 1 ? card.attacksThisTurn : ''}</span>`}
     ${fresh && html`<span class="new-tag">${hand ? '入手' : '入场'}</span>`}
     ${willLeave && html`<span class="gone">${hand ? '离手' : '离场'}</span>`}
+    ${maxLoss ? html`<span class="limit-loss" title="生命上限 ${prev.maxDefense} → ${card.maxDefense}">上限 −${maxLoss}</span>` : ''}
     ${damage ? html`<span class="loss">−${damage}</span>` : ''}
     <span class="piece-info">
+      ${hand && (card.boosts || card.x || card.fused) ? html`<span class="boost">${card.boosts ?
+        html`增<span>幅</span> ${card.boosts}` : card.x ? 'X=' + card.x : '融合'}</span>` : ''}
       ${!hand && flags.length ? html`<span class="keywords">${flags.join(' · ')}</span>` : ''}
       <span class="card-name">${name}</span>
     </span>
     ${stats && html`<span class="atk ${prev && prev.attack < card.attack ? 'rise' : ''}">${card.attack}</span>
       <span class="def ${card.defense < card.maxDefense ? 'wounded' : ''}">${card.defense}</span>`}
-    ${hand && (card.boosts || card.x || card.fused) ? html`<span class="boost">${card.boosts ? '增幅 ' + card.boosts : card.x ? 'X=' + card.x : '融合'}</span>` : ''}
   </button>`
 }
 
@@ -167,17 +167,25 @@ function playerSide(view, seat, top) {
 export function battle(view) {
   const { step, replay, action, flipped } = view
   const end = !view.comparing && !replay.live && step.index === replay.last && (replay.game.status === 'finished' || replay.game.isAborted)
-  const id = replay.names.get(action.source)
-  const source = id && view.catalog.get(id)
-  const desc = [step.desc, action.detail].filter(Boolean).join('\n')
+  const origin = view.targets?.origin
+  const card = origin?.before || origin?.after || { cardId: replay.names.get(action.source) }
+  const source = !(view.hidden && action.kind === 'fuse') &&
+    cardMeta(view.catalog, action.amulet ? { ...card, type: 'amulet' } : card)
+  const desc = [view.hidden ? action.text : step.desc, action.detail].filter(Boolean).join('\n')
+  const overflow = step.changes.findIndex(c => c.overflow)
+  const inferred = origin?.inferred && !(view.hidden && origin.zone === 'hand') ||
+    action.kind !== 'swap' && step.changes.some(c => c.board.ambiguous.size || !view.hidden && c.hand.ambiguous.size)
+  const note = overflow >= 0 ? SEATS[overflow] + '爆牌·推断' :
+    inferred && !view.targets.links.some(l => l.inferred) && !view.targets.highlights.length ? '位置推断' : ''
   return html`${playerSide(view, flipped ? 0 : 1, true)}
     <div class="ribbon seat-${step.seat ?? 'none'}" title="${desc}">
       <span class="line"></span>
       ${view.comparing && html`<strong class="before-tag">操作前</strong>`}
       ${end && html`<strong class="result">${icon('crown', 18)}${outcome(replay.game)}</strong>`}
       ${!end && step.seat != null && html`<span class="actor">${SEATS[step.seat]}</span>`}
-      ${source ? html`<button type="button" class="source-art" data-show="meta:${id}" aria-label="查看${source.name}">${art({}, source)}</button>`
+      ${source ? html`<button type="button" class="source-art" data-show="meta:${source.id}" aria-label="查看${source.name}">${art({}, source)}</button>`
         : html`<span class="cast-icon">${icon(action.kind === 'play' ? 'card' : action.kind)}</span>`}
+      ${note && html`<span class="inference-note">${note}</span>`}
       <span class="ribbon-text">${action.text}</span>
       ${!view.comparing && step.changes.map((c, i) => c.life ? html`<span class="life-change ${c.life < 0 ? 'hit' : 'heal'}">${SEATS[i]} ${icon('hp', 12)} ${signed(c.life)}</span>` : '')}
       <span class="line"></span>
@@ -193,7 +201,7 @@ export function cardDetail(view, key) {
   const card = seat === 'meta' ? { cardId: Number(zone) } :
     zone === 'hand' ? frame[side + 'Hand'][index] : frame[side]?.board[index]
   if (!card) return ''
-  const meta = view.catalog.get(card.cardId)
+  const meta = cardMeta(view.catalog, card)
   const name = displayName(card, meta)
   const state = evolved(card)
   const skill = (state && meta?.evoSkill) || meta?.skill
@@ -203,7 +211,8 @@ export function cardDetail(view, key) {
   return html`<article class="card-detail">
     <div class="full-art">${art(card, meta)}</div>
     <div class="detail-text">
-      <div class="eyebrow">${TYPE[card.type || meta?.type] || '卡牌'} ${meta?.token ? ' · 衍生牌' : ''} · #${card.cardId}</div>
+      <div class="eyebrow">${TYPE[card.type || meta?.type] || '卡牌'}${meta && meta.id !== card.cardId
+        ? ` · 回放 #${card.cardId} · 结晶 #${meta.id}` : `${meta?.token ? ' · 衍生牌' : ''} · #${card.cardId}`}</div>
       <h2>${name}</h2>
       ${card.name && name !== card.name && html`<div class="jp">${card.name}</div>`}
       <div class="traits">
@@ -213,6 +222,7 @@ export function cardDetail(view, key) {
         ${flags.map(flag => html`<span>${flag}</span>`)}
       </div>
       ${meta && html`<p class="base">原始费用 ${meta.cost}${meta.type === 'follower' ? ` · 基础攻防 ${meta.atk}/${meta.life}` : ''}</p>`}
+      ${meta?.artId && html`<p class="base">结晶形态沿用原卡图</p>`}
       ${skill && html`<p class="ability">${skill}</p>`}
       ${meta && !meta.token && html`<a class="official" href="https://shadowverse-wb.com/chs/deck/cardslist/card/?card_id=${meta.id}"
         target="_blank" rel="noopener noreferrer">在官方卡库中查看 ${icon('link', 14)}</a>`}
@@ -243,7 +253,7 @@ export function playerDetail(view, seat) {
     <dl>${details.map(([k, v]) => html`<div><dt>${k}</dt><dd>${v ?? '—'}</dd></div>`)}</dl>
     <h3>纹章</h3>
     <div class="traits">${player.crests.length ? player.crests.map(c => html`<span>${crestLabel(c, view.translate)}</span>`) : '暂无纹章'}</div>
-    ${player.destroyedFollowerCardIds?.length ? html`<h3>被破坏的随从</h3><div class="traits">${countIds(player.destroyedFollowerCardIds)}</div>` : ''}
+    ${player.destroyedFollowerCardIds?.length ? html`<h3>被破坏的卡牌</h3><div class="traits">${countIds(player.destroyedFollowerCardIds)}</div>` : ''}
     ${player.artifactKindCardIds?.length ? html`<h3>创造物种类</h3><div class="traits">${countIds(player.artifactKindCardIds)}</div>` : ''}
   </article>`
 }

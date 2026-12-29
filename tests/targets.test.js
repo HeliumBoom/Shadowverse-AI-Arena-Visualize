@@ -105,8 +105,10 @@ test('never draw a random link for a board wipe, unrelated trigger, unused mode 
   assert.deepEqual(transition(play + '（モード2：回復）', before, after, '（1）' + random + '\n（2）回复生命值。').links, [])
   assert.deepEqual(transition(play, before, {}, random).links, [])
   assert.deepEqual(transition(play, before, before, random).links, [])
-  assert.deepEqual(transition(play + '（対象：敵『守備隊』）',
-    { hand: [spell], other: [a, { ...a }] }, {}).links, [])
+  const [choice] = transition(play + '（対象：敵『守備隊』）',
+    { hand: [spell], other: [a, { ...a }] }, {}).links
+  assert.equal(choice.to.before, a)
+  assert.equal(choice.inferred, true)
 })
 
 test('a discard choice and a random damage event can coexist without claiming collateral damage', () => {

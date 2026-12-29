@@ -80,12 +80,14 @@ test('comparison resolves the attacker among copies, a departed defender and a l
   assert.equal(describe(replay.steps[1], translate).text, '保留全部手牌')
 })
 
-test('ambiguous copies stay unmarked, unrecognized actions preserve original text', () => {
+test('ambiguous copies use a labelled leftmost simulation, unrecognized actions preserve original text', () => {
   const step = structuredClone(replay.steps[8])
   step.desc = 'テスト兵でリーダーを攻撃'
   step.changes[0].board.previous.clear()
   step.changes[0].board.left = []
-  assert.ok(!compareTargets(step, describe(step)).source)
+  const targets = compareTargets(step, describe(step))
+  assert.equal(targets.source, step.prev.first.board[0])
+  assert.equal(targets.links[0].inferred, true)
   assert.equal(describe({ ...step, desc: '将来のアクション' }).text, '将来のアクション')
   const tr = translator(new Map([['a.+(a)', 1], ['a.', 2]]), new Map([[1, { name: '$1' }], [2, { name: 'b' }]]))
   assert.equal(tr('a.+(a) a.'), '$1 b')

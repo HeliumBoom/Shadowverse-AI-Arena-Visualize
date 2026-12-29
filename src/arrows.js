@@ -1,3 +1,4 @@
+import { cardMeta } from './catalog.js'
 import { html } from './html.js'
 import { SIDES, clamp } from './replay.js'
 
@@ -8,14 +9,23 @@ function departed(view, p) {
   const side = view.table.querySelector(`[data-seat="${seat}"]`)
   const marker = document.createElement('span')
   marker.className = 'departed'
-  const name = view.translate(before.name)
-  const label = zone === 'hand' ? '离手' : '离场'
-  const stats = before.attack != null && before.defense != null ? `${before.attack} / ${before.defense}` : ''
-  marker.title = [label, name, stats].filter(Boolean).join(' · ')
-  marker.innerHTML = html`<b>${label}</b><span>${name}</span>${stats && html`<small>${stats}</small>`}`
-  if (zone === 'board') {
-    const prev = view.step.prev[SIDES[seat]].board
-    const slot = prev.indexOf(before) + Math.floor((5 - prev.length) / 2)
+  const owner = SIDES[seat]
+  const board = zone === 'board'
+  const prev = board ? view.step.prev[owner].board : view.step.prev[owner + 'Hand']
+  const current = board ? view.step.frame[owner].board : view.step.frame[owner + 'Hand']
+  const index = prev.indexOf(before)
+  const similar = prev.some(c => c !== before && c.cardId === before.cardId) || current.some(c => c.cardId === before.cardId)
+  const name = cardMeta(view.catalog, before)?.name || view.translate(before.name)
+  const label = board ? '离场' : '离手'
+  const stats = before.attack != null && before.defense != null ? `${before.attack} / ${before.defense}` :
+    before.countdown != null ? `吟唱 ${before.countdown}` : ''
+  const where = `${board ? '战场' : '手牌'}原第 ${index + 1} 张${p.inferred ? '（推断）' : ''}`
+  marker.title = [label, name, stats, where].filter(Boolean).join(' · ')
+  marker.dataset.from = `${seat}:${zone}:${index}`
+  marker.innerHTML = html`<b>${label}${similar && html`<em>·原${index + 1}</em>`}</b>
+    <span>${name}</span>${stats && html`<small>${stats}</small>`}`
+  if (board) {
+    const slot = index + Math.floor((5 - prev.length) / 2)
     const slots = [...side.querySelector('.field').children]
     const distance = el => Math.abs(slots.indexOf(el) - slot)
     const free = slots.filter(el => el.classList.contains('slot') && !el.querySelector('.departed'))
@@ -58,10 +68,22 @@ export function attachArrows(view) {
     if (!nodes.has(p)) nodes.set(p, endpoint(view, p))
     return nodes.get(p)
   }
+  let unresolved = false
+  for (const p of targets.highlights) {
+    if (hidden && p.zone === 'hand') continue
+    const target = resolve(p)
+    if (!target) continue
+    target.classList.add('focus-target', 'random-target')
+    unresolved = true
+  }
   for (const link of targets.links) {
-    if (hidden && link.to.zone === 'hand') continue
+    if (hidden && (link.to.zone === 'hand' || link.from.zone === 'hand' && !link.from.action)) continue
     const from = resolve(link.from)
-    if (!from) continue
+    if (!from) {
+      // A newly summoned trigger has no source on the before board.
+      if (view.comparing && link.kind === 'random') resolve(link.to)?.classList.add('focus-target', 'random-target')
+      continue
+    }
     const to = resolve(link.to)
     if (!to || from === to) continue
     from.classList.add('focus-source')
@@ -70,13 +92,15 @@ export function attachArrows(view) {
     routes.push({ from, to, kind: link.kind, inferred: link.inferred })
   }
   table.classList.toggle('aim', routes.length > 0)
-  if (routes.length) {
+  if (routes.length || unresolved) {
     const caption = table.querySelector('.ribbon')
     const badges = [...new Set(routes.map(r => r.kind))].map(kind => {
       const inferred = routes.some(r => r.kind === kind && r.inferred)
-      const title = labels[kind] + (inferred ? '目标由卡牌能力与场面变化推断' : '目标来自回放记录')
+      const title = !inferred ? labels[kind] + '目标来自回放记录' : kind === 'random' ?
+        '由能力和场面变化推断，不表示命中顺序或次数' : '根据场面变化推断，多个副本可行时取最靠左的一张'
       return html`<span class="link-label ${kind}-label" title="${title}">${labels[kind]}${inferred ? '·推断' : ''}</span>`
     })
+    if (unresolved) badges.push(html`<span class="link-label random-label" title="多个来源可能同时生效，仅高亮受影响的牌"><span>目标推断·</span>来源不明</span>`)
     caption.querySelector('.ribbon-text').insertAdjacentHTML('beforebegin', html`<span class="link-labels">${badges}</span>`)
   }
   return routes

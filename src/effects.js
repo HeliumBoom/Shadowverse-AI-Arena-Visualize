@@ -1,3 +1,4 @@
+import { cardMeta } from './catalog.js'
 import { SIDES } from './replay.js'
 
 // Only consider clauses with an actual object of a selection. In particular,
@@ -28,19 +29,21 @@ function handRule(line, from) {
   }
 }
 
-function activeLines(meta, action, origin, desc) {
+function activeLines(meta, action, origin, step) {
   const lines = (meta?.skill || '').split('\n')
-  const mode = action.raw?.match(/モード\s*(\d+)/)?.[1]
+  const modes = new Set([...action.raw?.matchAll(/モード\s*(\d+)/g) || []].map(m => m[1]))
+  const all = meta?.skill?.match(/若自己的战场上的卡牌的张数为(\d+)张或以上，则改为发动所有能力/)
+  const allModes = action.kind === 'play' && all && step.prev[SIDES[step.seat]].board.length >= Number(all[1])
   const evolved = action.kind === 'evolve' || action.kind === 'super' ||
     (action.kind === 'play' && (origin.after?.isEvolved || origin.after?.isSuperEvolved))
   const active = lines.filter(line => {
     const option = line.match(/^（(\d+)）/)
-    if (option) return option[1] === mode
+    if (option) return allModes || modes.has(option[1])
     if (line.startsWith('【进化时】') || line.startsWith('本随从进化时')) return evolved
     if (line.startsWith('【超进化时】')) return action.kind === 'super'
     if (/^(费用\d+)?【启动】/.test(line)) return action.kind === 'act'
     if (action.kind !== 'play') return false
-    if (line.startsWith('【爆能强化')) return desc.includes('エンハンス')
+    if (line.startsWith('【爆能强化')) return step.desc.includes('エンハンス')
     if (/^(【入场曲】|本(?:随从|护符)进入战场时)/.test(line)) return true
     return meta?.type === 'spell' && !/^【(?:谢幕曲|魔力增幅时)】/.test(line)
   })
@@ -53,10 +56,18 @@ function activeLines(meta, action, origin, desc) {
 export function effectRules(step, action, catalog, origin, cards) {
   const rules = []
   const add = (line, from) => {
+    const extra = step.hitLeaderLastTurn &&
+      line.match(/若自己的随从在自己的上一回合中攻击过主战者，则改为发动(\d+)次/)
     for (const sentence of line.split(/[。；]/)) {
       const board = boardRule(sentence, from)
       const hand = handRule(sentence, from)
-      if (board) rules.push(board)
+      if (board) {
+        // Repeats bound the number of distinct candidates, not the actual
+        // hit count. The replay does not list intermediate hit order.
+        const times = sentence.match(/发动(\d+)次「/)
+        if (times && board.kind === 'random') board.count *= Number((extra && extra[1]) || times[1])
+        rules.push(board)
+      }
       if (hand) rules.push(hand)
     }
   }
@@ -64,17 +75,25 @@ export function effectRules(step, action, catalog, origin, cards) {
   const arrivals = step.changes[seat].board.arrived
   const artifacts = step.frame[SIDES[seat]].artifactKindCardIds
   const newArtifact = arrivals.some(c => artifacts?.includes(c.cardId))
-  const source = catalog.get(origin.before?.cardId ?? origin.after?.cardId)
-  if (action.raw) add(action.raw, origin)
-  for (const line of activeLines(source, action, origin, step.desc)) add(line, origin)
+  if (origin) {
+    const source = cardMeta(catalog, action.amulet ? origin.after : origin.before || origin.after)
+    if (action.raw) add(action.raw, origin)
+    for (const line of activeLines(source, action, origin, step)) add(line, origin)
+  }
 
   // A trigger belongs to the permanent which fired it, not the card used
   // in the log. Require the corresponding event in this same snapshot.
-  const entrants = arrivals.map(after => after === origin.after ? origin : { seat, zone: 'board', after })
+  const entrants = arrivals.map(after => after === origin?.after ? origin : { seat, zone: 'board', after })
   for (const p of [...cards[seat].board, ...entrants]) {
-    const meta = catalog.get((p.before || p.after).cardId)
+    const meta = cardMeta(catalog, p.before || p.after)
     if (!meta?.skill) continue
+    const stage = step.endStages?.get(p.before)
+    const sequence = stage && meta.skill.includes('自己的回合结束时，按顺序发动以下1个能力')
     for (const line of meta.skill.split('\n')) {
+      if (sequence && line.startsWith(`（${stage}）`)) add(line, p)
+      if (line.startsWith('自己的主战者回复时，若为自己的回合') && step.prev.turnCount % 2 === seat &&
+          step.changes[seat].life > 0 && !step.endStages) add(line, p)
+      if (step.endStages) continue
       if (action.kind === 'act' && origin.before?.type === 'amulet' && line.startsWith('自己【启动】护符时') ||
           newArtifact && line.startsWith('自己的创造物·随从进入战场时') ||
           !p.before && p !== origin && /^本(?:随从|护符)进入战场时/.test(line)) add(line, p)

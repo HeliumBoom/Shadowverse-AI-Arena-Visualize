@@ -7,6 +7,25 @@ export function imageUrl(card, evolved) {
   return key ? `${OFFICIAL}/uploads/card_image/chs/card/${key}.png` : ''
 }
 
+// The arena can keep a follower's id for its crystal form. The paired
+// entry in the same set needs a matching name and type, not just a nearby id.
+export function cardMeta(catalog, card) {
+  let meta = catalog.get(card?.cardId)
+  if (!meta) return
+  if (card.type === 'amulet' && meta.type === 'follower') {
+    const crystal = catalog.get(meta.id + 2)
+    if (crystal?.name !== '结晶：' + meta.name || crystal.type !== 'amulet') return
+    meta = crystal
+  }
+  if (meta.type === 'amulet' && !meta.image && meta.name?.startsWith('结晶：')) {
+    const base = catalog.get(meta.id - 2)
+    if (base?.image && meta.name === '结晶：' + base.name) {
+      return { ...meta, image: base.image, artId: base.id }
+    }
+  }
+  return meta
+}
+
 function ability(text) {
   return String(text || '').replace(/<hr>/gi, '\n').replace(/<[^>]+>/g, '')
     .replaceAll('_', ' ').replace(/\n+/g, '\n').trim()
@@ -20,7 +39,7 @@ export function compactSet(payload) {
     const evoSkill = ability(e?.skill_text)
     result.push({
       id: c.card_id, name: c.name, cost: c.cost, atk: c.atk, life: c.life, class: c.class,
-      type: ({ 1: 'follower', 2: 'amulet', 4: 'spell' })[c.type],
+      type: ({ 1: 'follower', 2: 'amulet', 3: 'amulet', 4: 'spell' })[c.type],
       token: Boolean(c.is_token), skill, evoSkill: evoSkill !== skill ? evoSkill : '',
       image: hash(c.card_image_hash), evo: hash(e?.card_image_hash),
     })
@@ -73,7 +92,12 @@ export async function loadCatalog(replay, catalog, onChange, signal, force = fal
   const ids = new Set(replay.names.values())
   const packs = new Set([...ids].map(packId).filter(Boolean))
   const add = items => {
-    for (const c of items) if (c?.id && c.name) catalog.set(c.id, c)
+    for (const c of items) {
+      if (!c?.id || !c.name) continue
+      // Old caches omitted the official type 3 (countdown amulets).
+      if (!c.type && c.name.startsWith('结晶：')) c.type = 'amulet'
+      catalog.set(c.id, c)
+    }
   }
   const queue = []
   for (const id of packs) {

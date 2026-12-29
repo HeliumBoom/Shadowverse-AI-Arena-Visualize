@@ -21,6 +21,7 @@ export function layout(table, frame, hidden) {
     return {
       hand: measure(hand), backs: hidden ? [...hand.querySelectorAll('.back')].map(measure) : [],
       deck: measure(row.querySelector('[data-pile="deck"]')),
+      grave: measure(row.querySelector('[data-pile="grave"]')),
     }
   })
   return { cards, players, cast: measure(table.querySelector('.source-art, .cast-icon')) }
@@ -48,7 +49,7 @@ function exitCard(table, old, backTo) {
     top: old.y - old.h / 2 - bounds.top + 'px', left: old.x - old.w / 2 - bounds.left + 'px',
     width: old.w + 'px', height: old.h + 'px',
   })
-  const art = old.el.querySelector('.art')
+  const art = old.el?.querySelector('.art')
   if (art) el.append(art)
   table.append(el)
   return { el, end: backTo ? offset(backTo, old, .25) : 'scale(.66)' }
@@ -73,6 +74,20 @@ export function moveCards(view, before) {
     id, duration: duration / speed, delay: delay / speed,
     easing: 'cubic-bezier(.22,.73,.29,1)', fill: 'backwards',
   })
+  const flyBack = (from, to, id, delay) => {
+    if (!from?.w || !to?.w) return
+    const w = clamp(table.clientWidth * .045, 23, 54)
+    const start = { x: from.x, y: from.y, w, h: w * 1.35 }
+    const { el } = exitCard(table, start)
+    el.classList.add('anonymous-back')
+    const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 - w * .7 }
+    const anim = run(el, id, [
+      { transform: 'scale(.35)', opacity: 0 },
+      { transform: offset(mid, start, 1), opacity: 1, offset: .45 },
+      { transform: offset(to, start, .35), opacity: 0 },
+    ], id === 'overflow' ? 580 : 340, delay)
+    anim.onfinish = anim.oncancel = () => el.remove()
+  }
   const used = new Set()
   let settle = 0
   const move = (to, from, kind, delay = 0) => {
@@ -107,19 +122,33 @@ export function moveCards(view, before) {
     used.add(origin.before)
   }
   for (const [seat, side] of SIDES.entries()) {
-    const { board, hand, deck } = step.changes[seat]
+    const { board, hand, deck, destroyed, overflow } = step.changes[seat]
     const oldPlayer = before.players[seat], player = after.players[seat]
     const play = seat === step.seat && origin?.action
     const generating = seat === step.seat && caster
-    const swap = action.kind === 'swap'
-    const backToDeck = new Set(view.targets.links.filter(({ to }) => to.seat === seat && to.zone === 'hand' &&
-      action.raw?.includes(`『${to.before.name}』をデッキに戻す`)).map(l => l.to.before))
+    const swap = action.kind === 'swap' && seat === step.seat
+    const choices = view.targets.links.map(l => l.to).filter(p => p.seat === seat && p.exit)
+    const discarded = new Set(choices.filter(p => p.exit === 'discard').map(p => p.before))
+    const backToDeck = new Set(hand.redraw ? hand.left.filter(c => c !== origin?.before) :
+      choices.filter(p => p.exit === 'deck').map(p => p.before))
+    const fusion = action.kind === 'fuse' && seat === step.seat ? view.targets.links.find(l => l.from.exit === 'fuse') : null
+    if (overflow) flyBack(oldPlayer.deck, player.grave, 'overflow', 80)
+    if (swap) {
+      const count = hidden ? action.count : hand.anonymous
+      for (let i = 0; i < count; i++) {
+        flyBack(oldPlayer.hand, player.deck, 'swap-out', 80 * i)
+        flyBack(oldPlayer.deck, player.hand, 'swap-in', 280 + 80 * i)
+      }
+    }
     let spawn = 0
     step.frame[side].board.forEach((card, i) => {
       const to = after.cards.get(card), old = board.previous.get(i)
       const played = play && origin.after === card
-      const fromHand = played ? origin.before : !hidden && hand.left.find(c =>
-        c !== origin?.before && c.cardId === card.cardId && !used.has(c))
+      const discardedSummon = [...discarded].some(c => c.cardId === card.cardId)
+      // Other arrivals can share an id with cards banished by their own
+      // entry trigger. A coincident hand exit is not another logged play.
+      const fromHand = played ? origin.before : !hidden && action.kind === 'other' &&
+        hand.left.find(c => c.cardId === card.cardId && !used.has(c))
       if (old && old.type === card.type) {
         move(to, before.cards.get(old), 'shift')
       } else if (played || fromHand) {
@@ -127,8 +156,9 @@ export function moveCards(view, before) {
         const source = hidden ? { ...oldPlayer.hand, w: to.w * .5, h: to.h * .5 } : before.cards.get(fromHand)
         move(to, source || after.cast, 'play')
       } else {
-        const from = before.cards.get(old) || generating || to
-        move(to, from, 'summon', (play ? 145 : 45) + spawn++ * 55)
+        const prior = board.left.find(c => c.cardId === card.cardId && c.type !== card.type)
+        const from = discardedSummon ? player.grave : before.cards.get(prior) || generating || to
+        move(to, from, 'summon', (discardedSummon ? 285 : play ? 145 : 45) + spawn++ * 55)
       }
     })
     if (hidden) {
@@ -140,28 +170,35 @@ export function moveCards(view, before) {
         else move(to, deck < 0 ? oldPlayer.deck : generating || to, deck < 0 ? 'draw' : 'generate')
       })
     } else {
-      const draws = drawnCards(hand.arrived, backToDeck.size - deck, view.catalog)
+      const draws = drawnCards(hand.arrived, backToDeck.size + (hand.inserted || 0) - deck, view.catalog)
       let entered = 0
       step.frame[side + 'Hand'].forEach((card, i) => {
         const to = after.cards.get(card), old = hand.previous.get(i)
-        const returned = !old && board.left.find(c => c.cardId === card.cardId && !used.has(c))
+        if (hand.unconfirmed?.has(card)) return
+        const returned = !old && !destroyed.includes(card.cardId) && board.left.find(c => c.cardId === card.cardId && !used.has(c))
         if (old) move(to, before.cards.get(old), 'shift')
         else if (returned) {
           used.add(returned)
           move(to, before.cards.get(returned), 'return')
         } else {
           const draw = swap || draws?.has(card)
-          const start = draw ? oldPlayer.deck : (draws && generating) || to
+          const replaces = !draw && destroyed.includes(card.cardId) && board.left.some(c => c.cardId === card.cardId)
+          const start = draw ? oldPlayer.deck : replaces ? player.grave : (draws && generating) || to
           move(to, start, draw ? 'draw' : 'generate',
-            (swap || play ? 155 : 30) + entered++ * 50)
+            (backToDeck.size || replaces ? 265 : swap || play ? 155 : 30) + entered++ * 50)
         }
       })
     }
     for (const card of [...board.left, ...hand.left]) {
       const old = before.cards.get(card)
-      if (!old || used.has(card)) continue
-      const { el, end } = exitCard(table, old, swap || backToDeck.has(card) ? player.deck : null)
-      const anim = run(el, 'leave', [{ transform: 'none', opacity: 1 }, { transform: end, opacity: 0 }], 270)
+      if (!old || used.has(card) || hand.unconfirmed?.has(card)) continue
+      const fuse = card === fusion?.from.before
+      const shuffle = swap || backToDeck.has(card)
+      const discard = discarded.has(card)
+      const dest = fuse ? placed : shuffle ? player.deck : discard ? player.grave : null
+      const { el, end } = exitCard(table, old, dest)
+      const id = fuse ? 'fuse' : shuffle ? 'shuffle' : discard ? 'discard' : 'leave'
+      const anim = run(el, id, [{ transform: 'none', opacity: 1 }, { transform: end, opacity: 0 }], 270)
       anim.onfinish = anim.oncancel = () => el.remove()
     }
   }

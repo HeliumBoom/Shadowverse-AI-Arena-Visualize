@@ -1,6 +1,6 @@
 import { html, icon, tool } from './html.js'
-import { list, SEATS, signed } from './replay.js'
-import { changeSummary, describe } from './actions.js'
+import { changeSummary, list, SEATS, signed } from './replay.js'
+import { describe } from './actions.js'
 
 export const brand = html`<div class="brand">${icon('logo', 28)}<b>SV AiRENA</b></div>`
 
@@ -72,11 +72,11 @@ export function controls(replay) {
   <div class="toast" role="status" hidden></div>`
 }
 
-function entry(step, action, detail, jump) {
+function entry(step, action, detail, jump, hidden) {
   const { index, logSeq, seat, desc, changes } = step
   const meta = [action.detail, ...detail].filter(Boolean)
   return html`<button type="button" class="entry seat-${seat ?? 'none'}"
-    ${jump ? html`data-step="${index}"` : html`disabled`} title="${desc}">
+    ${jump ? html`data-step="${index}"` : html`disabled`} title="${hidden ? action.text : desc}">
     <span class="seq">${logSeq == null ? '起始' : '#' + logSeq}</span>
     <span class="event-mark">${icon(action.kind === 'play' ? 'card' : action.kind, 15)}</span>
     <span class="event-body">
@@ -93,7 +93,7 @@ export function history(view) {
   if (!replay.hasHistory) {
     return html`${list(replay.game.logs).map(l => {
       const s = { logSeq: l.seq, seat: l.seat, type: l.actionType, desc: l.description || '' }
-      return entry(s, describe(s, translate), [], false)
+      return entry(s, describe(s, translate, hidden), [], false, hidden)
     })}`
   }
   return html`${replay.steps.map(step => {
@@ -101,7 +101,7 @@ export function history(view) {
     // action in the history belongs to the player who just ended the turn.
     const group = replay.turns[replay.steps[Math.max(0, step.index - 1)].turn]
     return html`${(step.index === 0 || (group.index > 0 && group.index + 1 === step.index)) && html`<div class="turn-group">${group.label}</div>`}
-      ${entry(step, describe(step, translate), changeSummary(step, translate, !hidden), true)}`
+      ${entry(step, describe(step, translate, hidden), changeSummary(step, translate, !hidden), true, hidden)}`
   })}`
 }
 
@@ -112,9 +112,10 @@ export const help = html`<article class="help">
       ['L', '展开 / 收起行动记录'], ['Esc', '关闭详情或切回原版']].map(([key, label]) =>
         html`<li><kbd>${key}</kbd>${label}</li>`)}
   </ul>
-  <p>点击卡牌查看完整卡图和能力，点击玩家状态查看纹章和已破坏的随从。时间轴刻度表示回合起点，记录中的 # 编号对应原站操作序号。</p>
-  <p>前进或按 B 返回结果时，卡牌会从原位置移到新位置。金色箭头表示攻击，青色表示指定目标，紫色表示随机目标。虚线表示根据能力和场面变化推断的目标。无法确定时不连线。</p>
-  <p>虚框标记已离场或离手的卡，不计入当前数量。按 B 可核对原位置。使用系统的“减少动态效果”设置可关闭过渡。</p>
+  <p>点击卡牌查看完整卡图和能力，点击玩家状态查看纹章和被破坏的卡牌。时间轴刻度表示回合起点，记录中的 # 编号对应原站操作序号。</p>
+  <p>前进或按 B 返回结果时，卡牌会从原位置移到新位置。金色箭头表示攻击，青色表示指定目标，紫色表示随机目标。虚线表示推断。同名牌无法区分时，取最靠左的可行位置。随机效果同时标出受影响的牌，不代表命中顺序或次数。来源不明时仅高亮目标。</p>
+  <p>换牌数量已知、牌名不明的部分用牌背补足。手牌已满且牌组和墓场计数吻合时，用匿名牌背表示推断的爆牌。</p>
+  <p>虚框标记已离场或离手的卡，不计入当前数量。同名虚框的“原 2”表示操作前从左数第 2 张，按 B 可核对原位置。使用系统的“减少动态效果”设置可关闭过渡。</p>
   <p>场面数值来自 SV AiRENA。简中卡图和能力来自
     <a href="https://shadowverse-wb.com/chs/cards/" target="_blank" rel="noopener noreferrer">官方卡牌库</a>，与旧版本回放可能存在差异。</p>
   <button type="button" class="refresh-cards" data-do="retry-cards">重新加载卡牌资料</button>
